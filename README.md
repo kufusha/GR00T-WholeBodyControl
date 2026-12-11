@@ -1,3 +1,188 @@
+# KUFUSHA追記：PICO＋G1＋BrainCo Revo2
+
+PICOでG1の全身と、左右のRevo2ハンドを操作する方法。
+
+## 主な変更点
+
+- BrainCo Revo2の制御に対応。
+- 左右のトリガーの押し具合で、それぞれのハンドの開閉量を調整。
+- 親指を先に動かしてから、他の指を閉じる動作を実装。
+- シミュレーションにRevo2モデルを追加。
+
+## 必要な準備
+
+### 操作用PC
+
+- Ubuntu、NVIDIA GPUを使用する。
+- NVIDIAドライバー、CUDA、TensorRTを導入する。
+  - x86_64ではTensorRT 10.13系を使用する。
+  - `TensorRT_ROOT`にはTensorRTのインストール先を指定する。
+- XRoboToolkit PC Serviceを導入する。
+- G1と通信できる有線ネットワークに接続する。
+
+### G1内蔵PC
+
+- Unitree SDK2とbrainco_hand_serviceを導入・ビルドする。
+- Revo2のUSBドライバーを設定し、左右両方のハンドが認識されることを確認する。
+- `ttyACM*`や`ttyCH343USB*`を使用する場合は、ハンドサービスのポート検出も対応させる。
+
+### PICO
+
+- XRoboToolkitアプリを導入する。
+- 左右のコントローラーと足トラッカーを接続する。
+- 操作用PCと同じネットワークに接続する。
+
+## 初回セットアップ：操作用PC
+
+### リポジトリの取得
+
+任意の作業ディレクトリで実行します。
+GitとGit LFSを事前に導入してください。
+
+```bash
+git lfs install
+
+git clone --branch feat/revo2-hand-support --single-branch \
+  https://github.com/kufusha/GR00T-WholeBodyControl.git
+
+cd GR00T-WholeBodyControl
+git lfs pull
+```
+
+### 全身制御のビルド
+
+`/path/to/TensorRT`を実際のインストール先に置き換えます。
+
+```bash
+cd gear_sonic_deploy
+
+export TensorRT_ROOT="/path/to/TensorRT"
+
+bash scripts/install_deps.sh
+source scripts/setup_env.sh
+export HAS_ROS2=0
+
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --target g1_deploy_onnx_ref -j2
+
+cd ..
+```
+
+### PICO環境とモデルの導入
+
+リポジトリのルートで実行します。
+`install_pico.sh`はPython環境を作り直すため、初回セットアップ時に実行してください。
+
+```bash
+bash install_scripts/install_pico.sh
+
+export PATH="$HOME/.local/bin:$PATH"
+source .venv_teleop/bin/activate
+
+uv pip install huggingface_hub
+python download_from_hf.py
+```
+
+## 起動方法
+
+以下の値は、使用環境に合わせて置き換えてください。
+
+- `/path/to/GR00T-WholeBodyControl`：リポジトリの保存先
+- `/path/to/brainco_hand_service`：G1側のハンドサービスの保存先
+- `/path/to/TensorRT`：TensorRTのインストール先
+- SSHのユーザー名・G1のIPアドレス
+- 各PCのG1通信に使用するネットワークインターフェース名
+
+インターフェース名とIPアドレスは、各PCで確認してください。
+
+```bash
+ip -br addr
+```
+
+### 1. G1内蔵PC：ハンドサーバー
+
+操作用PCからSSH接続します。
+
+```bash
+ssh "ユーザー名@G1のIPアドレス"
+```
+
+接続先で実行します。
+
+```bash
+cd /path/to/brainco_hand_service
+
+sudo ./bin/brainco_hand_server \
+  -n "G1側のネットワークインターフェース名"
+```
+
+左右両方のハンドが認識されたことを確認し、起動したままにします。
+
+### 2. 操作用PC：GEAR-SONIC
+
+新しいターミナルで実行します。
+
+```bash
+cd /path/to/GR00T-WholeBodyControl/gear_sonic_deploy
+
+export TensorRT_ROOT="/path/to/TensorRT"
+source scripts/setup_env.sh
+
+./target/release/g1_deploy_onnx_ref \
+  "操作用PC側のG1接続用インターフェース名" \
+  policy/release/model_decoder.onnx \
+  reference/example/ \
+  --obs-config policy/release/observation_config.yaml \
+  --encoder-file policy/release/model_encoder.onnx \
+  --planner-file planner/target_vel/V2/planner_sonic.onnx \
+  --input-type zmq_manager \
+  --output-type zmq \
+  --zmq-host localhost
+```
+
+`Init Done`の表示を待ちます。
+
+
+### 3. 操作用PC：PICO Manager
+
+XRoboToolkit PC Serviceを起動してから、別のターミナルで実行します。
+
+```bash
+cd /path/to/GR00T-WholeBodyControl
+source .venv_teleop/bin/activate
+
+python gear_sonic/scripts/pico_manager_thread_server.py \
+  --manager \
+  --vis_vr3pt
+```
+
+- `--manager`：PICOによる開始・停止・モード切り替えを有効にする。
+- `--vis_vr3pt`：頭・左右の手の確認画面を表示する。省略可能。
+
+各プロセスのターミナルは開いたままにします。
+
+## PICOの設定・操作
+
+XRoboToolkitで次を確認します。
+
+- PC Service：操作用PCのIPアドレス
+- Status：WORKING
+- Tracking：Head、Controller
+- Pico Motion Tracker：Full body
+- Data/Control：Send
+
+足トラッカーのキャリブレーションを完了してから操作します。
+
+1. 直立し、上腕を体の横に下ろし、肘を90度曲げて前腕を前へ向ける。
+2. `A+B+X+Y`で初期キャリブレーションと制御を開始する。
+3. ロボットに腕の姿勢を合わせ、`A+X`で全身追従に切り替える。
+4. 左右のトリガーを一度完全に離してから、押し具合でハンドを操作する。
+
+停止は`A+B+X+Y`、または全身制御のターミナルで`O`を押します。
+停止すると立位のバランス制御も止まるため、G1の支持を維持してください。
+
+`waiting for body data...`が続く場合は、PICOの送信設定と足トラッカーを確認してください。
+
 <div align="center">
 
   <img src="media/groot_wbc.png" width="800" alt="GEAR SONIC Header">
