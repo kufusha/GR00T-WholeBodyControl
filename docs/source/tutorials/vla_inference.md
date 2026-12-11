@@ -160,8 +160,8 @@ the Python VLA inference client, keyboard publisher, and optional data exporter.
 
 ## Action Space
 
-The Sonic embodiment (`unitree_g1_sonic`) uses a 78-dimensional action
-space: 64-dim motion token + 7-dim left hand joints + 7-dim right hand joints.
+The Sonic embodiment (`unitree_g1_sonic`) uses a 66-dimensional action
+space: 64-dim motion token + 1-dim left trigger + 1-dim right trigger.
 
 ## Quick Start — tmux Launcher
 
@@ -394,3 +394,13 @@ Setting `--initial-pose-blend-duration` too low (or to 0) can cause jerky motion
 especially if the robot's current pose is far from the initial pose. The default
 1-second blend is safe for most configurations.
 ```
+
+
+Revo2 datasets use six measured motor values per hand and one normalized trigger
+per hand for the learned action. Existing VLA checkpoints trained with seven
+hand joint targets are incompatible: configure/train the policy with the new
+`meta/modality.json` and six-dimensional hand states / one-dimensional hand
+actions. Keep the field names `left_hand_joints` and `right_hand_joints`, but do
+not reshape seven-value outputs into a trigger. The inference client rejects
+such outputs. After a control restart, publish released triggers (`0`) before
+requesting a grasp so the Revo2 sequence can re-arm.

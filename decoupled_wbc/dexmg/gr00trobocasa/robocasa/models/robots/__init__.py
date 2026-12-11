@@ -18,7 +18,7 @@ from robosuite.models.grippers import (
     FourierRightHand,
 )
 
-from robocasa.models.grippers import G1ThreeFingerLeftHand, G1ThreeFingerRightHand
+from robocasa.models.grippers import Revo2LeftHand, Revo2RightHand
 
 from .manipulators import *
 
@@ -47,7 +47,7 @@ def remove_mimic_joints(gripper, formatted_action) -> ndarray[Any, dtype[Any]]:
         raise NotImplementedError
     elif isinstance(gripper, FourierLeftHand) or isinstance(gripper, FourierRightHand):
         action = formatted_action[[0, 2, 4, 6, 8, 10]]
-    elif isinstance(gripper, G1ThreeFingerLeftHand) or isinstance(gripper, G1ThreeFingerRightHand):
+    elif isinstance(gripper, Revo2LeftHand) or isinstance(gripper, Revo2RightHand):
         action = formatted_action
     elif isinstance(gripper, PandaGripper):
         action = formatted_action

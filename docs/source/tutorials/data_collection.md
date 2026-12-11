@@ -2,6 +2,65 @@
 
 Record teleop demonstrations as [LeRobot](https://github.com/huggingface/lerobot) datasets for post-training with [Isaac-GR00T](https://github.com/NVIDIA/Isaac-GR00T). The data exporter runs alongside the SONIC deployment and VR teleop stack, capturing robot state, SMPL teleop poses, and camera images at a configurable frequency.
 
+## Revo2 recording format
+
+The exporter records the following Revo2 fields in addition to the existing
+body, camera, SMPL, wrist, heading and motion-token data. The same hand input
+works in PICO POSE, PLANNER, frozen-upper-body and VR_3PT modes.
+
+| Feature | Shape | Meaning / order |
+|---|---|---|
+| `observation.state` | 41 | Body SDK order (29, radians), left motor state (6), right motor state (6) |
+| `action.wbc` | 31 | Body target (29, radians), left trigger (1), right trigger (1) |
+| `teleop.left_hand_joints`, `teleop.right_hand_joints` | 1 each | Trigger input applied by C++, `[0,1]` |
+| `observation.hand_speed` | 12 | Left then right SDK speed, service value divided by 1000 |
+| `observation.hand_current` | 12 | Left then right SDK current divided by 1000; **not joint torque** |
+| `observation.hand_state_valid` | 2 | Left/right state validity; frames with either hand unavailable are skipped |
+| `action.hand_target` | 12 | Left/right normalized six-motor targets from the trigger sequence |
+| `action.hand_target_valid` | 2 | Whether a target has been issued since arming/reconnecting |
+
+Each six-motor vector is `[thumb flexion, thumb opposition, index, middle, ring,
+little]` in DDS order. State and target positions are normalized SDK values in
+`[0,1]`, **not radians**. The FK conversion maps these values to the Revo2 URDF
+endpoints and populates the five passive joints; the 51-joint FK vector is not
+used as the stored observation. Body state slices are `[0:6]` left leg,
+`[6:12]` right leg, `[12:15]` waist, `[15:22]` left arm, `[22:29]` right arm;
+hand slices are `[29:35]` and `[35:41]`.
+
+The exporter skips malformed/missing/stale hand feedback and stops adding frames
+when the C++ state stream has been silent for 0.5 seconds. Zero-filled telemetry
+with a false validity flag is never treated as measured hand position. In
+simulation, hand speed is normalized simulated joint speed and current is zero
+because there is no electrical model. The C++ CSV logger also stores
+`hand_current`, `hand_target`, `hand_state_valid`, and `hand_target_valid`.
+
+Use a **new dataset name** for Revo2. Old seven-joint hand datasets and pretrained
+VLA outputs cannot be appended or replayed as Revo2 data. Train/configure the VLA
+with this dataset's modality metadata (64 token values + 2 trigger values).
+The Python/ROS collector uses the same 41-state/31-action layout; its full-body
+action key is `action` instead of `action.wbc`.
+
+For real hardware, first start `brainco_hand_server`, C++ deployment and PICO as
+shown in [the Revo2 teleop instructions](vr_wholebody_teleop.md#revo2-hands), then
+run the camera server and:
+
+```bash
+source .venv_data_collection/bin/activate
+python gear_sonic/scripts/run_data_exporter.py \
+    --dataset-name revo2_pico_session \
+    --task-prompt "pick up the object" \
+    --camera-host <robot-camera-ip>
+```
+
+Use the existing `c` / `s` / `f` recording controls described below. The separate
+hand service is required for real hardware; the MuJoCo bridge provides its DDS
+state/command endpoints in simulation.
+
+Offline validation covers the trigger sequence, packet validation, dataset/inference
+layout, replay conversion and headless MuJoCo stepping. Ten synthetic Revo2 frames
+with video were also saved and reopened with the pinned LeRobot revision. This
+does not validate camera timing, ROS2/IsaacLab/RoboCasa execution or real hardware.
+
 ```{admonition} Deployment model
 :class: important
 Everything runs **offboard on your workstation** except the **camera server**, which runs **onboard the robot computer** (e.g., Jetson Orin) where the physical cameras are connected. The camera server publishes JPEG frames over ZMQ to the workstation.

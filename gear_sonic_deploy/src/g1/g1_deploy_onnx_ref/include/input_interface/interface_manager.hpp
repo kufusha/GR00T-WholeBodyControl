@@ -18,7 +18,6 @@
  *   - 'O'/'o'  → emergency stop
  *   - g/G, h/H → left-hand compliance ±0.1
  *   - b/B, v/V → right-hand compliance ±0.1
- *   - x/X, c/C → hand max-close ratio ±0.1
  *
  * When switching interfaces, a **safety reset** is triggered on *all* managed
  * interfaces to prevent stale planner / streaming state from carrying over.
@@ -139,19 +138,6 @@ class InterfaceManager : public InputInterface {
             AdjustRightHandCompliance(-0.1);
             is_manager_key = true;
             break;
-          // Global hand max close ratio controls - work across ALL interfaces (x/c keys)
-          case 'x':
-          case 'X':
-            // Increase max close ratio by 0.1 (allow hands to close more)
-            AdjustMaxCloseRatio(0.1);
-            is_manager_key = true;
-            break;
-          case 'c':
-          case 'C':
-            // Decrease max close ratio by 0.1 (keep hands more open)
-            AdjustMaxCloseRatio(-0.1);
-            is_manager_key = true;
-            break;
           case 'f':
           case 'F':
             // Global temperature report
@@ -248,7 +234,7 @@ class InterfaceManager : public InputInterface {
       return InputInterface::GetVR3PointOrientation();  // Fallback to base class
     }
     
-    std::pair<bool, std::array<double, 7>> GetHandPose(bool is_left) const override {
+    std::pair<bool, std::array<double, 1>> GetHandPose(bool is_left) const override {
       if (current_) {
         return current_->GetHandPose(is_left);
       }

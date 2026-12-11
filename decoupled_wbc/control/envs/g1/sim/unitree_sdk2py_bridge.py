@@ -12,11 +12,13 @@ from termcolor import colored
 from unitree_sdk2py.core.channel import ChannelPublisher, ChannelSubscriber
 from unitree_sdk2py.idl.default import (
     unitree_go_msg_dds__WirelessController_,
-    unitree_hg_msg_dds__HandCmd_ as HandCmd_default,
-    unitree_hg_msg_dds__HandState_ as HandState_default,
+    unitree_go_msg_dds__MotorCmd_ as MotorCmd_default,
+    unitree_go_msg_dds__MotorState_ as MotorState_default,
 )
 from unitree_sdk2py.idl.unitree_go.msg.dds_ import WirelessController_
-from unitree_sdk2py.idl.unitree_hg.msg.dds_ import HandCmd_, HandState_, OdoState_
+from unitree_sdk2py.idl.unitree_hg.msg.dds_ import OdoState_
+from unitree_sdk2py.idl.unitree_go.msg.dds_ import MotorCmds_, MotorStates_
+from decoupled_wbc.control.utils.revo2 import JOINT_MAX
 
 
 class UnitreeSdk2Bridge:
@@ -87,26 +89,28 @@ class UnitreeSdk2Bridge:
         self.torso_imu_puber = ChannelPublisher("rt/secondary_imu", IMUState_)
         self.torso_imu_puber.Init()
 
-        self.left_hand_state = HandState_default()
-        self.left_hand_state_puber = ChannelPublisher("rt/dex3/left/state", HandState_)
+        self.left_hand_state = MotorStates_([MotorState_default() for _ in range(6)])
+        self.left_hand_state_puber = ChannelPublisher("rt/brainco/left/state", MotorStates_)
         self.left_hand_state_puber.Init()
-        self.right_hand_state = HandState_default()
-        self.right_hand_state_puber = ChannelPublisher("rt/dex3/right/state", HandState_)
+        self.right_hand_state = MotorStates_([MotorState_default() for _ in range(6)])
+        self.right_hand_state_puber = ChannelPublisher("rt/brainco/right/state", MotorStates_)
         self.right_hand_state_puber.Init()
-
-        self.low_cmd_suber = ChannelSubscriber("rt/lowcmd", LowCmd_)
-        self.low_cmd_suber.Init(self.LowCmdHandler, 1)
-
-        self.left_hand_cmd = HandCmd_default()
-        self.left_hand_cmd_suber = ChannelSubscriber("rt/dex3/left/cmd", HandCmd_)
-        self.left_hand_cmd_suber.Init(self.LeftHandCmdHandler, 1)
-        self.right_hand_cmd = HandCmd_default()
-        self.right_hand_cmd_suber = ChannelSubscriber("rt/dex3/right/cmd", HandCmd_)
-        self.right_hand_cmd_suber.Init(self.RightHandCmdHandler, 1)
 
         self.low_cmd_lock = threading.Lock()
         self.left_hand_cmd_lock = threading.Lock()
         self.right_hand_cmd_lock = threading.Lock()
+        self.reset()
+
+        self.low_cmd_suber = ChannelSubscriber("rt/lowcmd", LowCmd_)
+        self.low_cmd_suber.Init(self.LowCmdHandler, 1)
+
+        self.left_hand_cmd = MotorCmds_([MotorCmd_default() for _ in range(6)])
+        self.left_hand_cmd_suber = ChannelSubscriber("rt/brainco/left/cmd", MotorCmds_)
+        self.left_hand_cmd_suber.Init(self.LeftHandCmdHandler, 1)
+        self.right_hand_cmd = MotorCmds_([MotorCmd_default() for _ in range(6)])
+        self.right_hand_cmd_suber = ChannelSubscriber("rt/brainco/right/cmd", MotorCmds_)
+        self.right_hand_cmd_suber.Init(self.RightHandCmdHandler, 1)
+
 
         self.wireless_controller = unitree_go_msg_dds__WirelessController_()
         self.wireless_controller_puber = ChannelPublisher(
@@ -155,12 +159,22 @@ class UnitreeSdk2Bridge:
             self.new_low_cmd = True
 
     def LeftHandCmdHandler(self, msg):
+        if len(msg.cmds) != 6 or any(
+            not np.isfinite([motor.q, motor.dq]).all() or not 0 <= motor.q <= 1
+            or not 0 <= motor.dq <= 1 for motor in msg.cmds
+        ):
+            return
         with self.left_hand_cmd_lock:
             self.left_hand_cmd = msg
             self.left_hand_cmd_received = True
             self.new_left_hand_cmd = True
 
     def RightHandCmdHandler(self, msg):
+        if len(msg.cmds) != 6 or any(
+            not np.isfinite([motor.q, motor.dq]).all() or not 0 <= motor.q <= 1
+            or not 0 <= motor.dq <= 1 for motor in msg.cmds
+        ):
+            return
         with self.right_hand_cmd_lock:
             self.right_hand_cmd = msg
             self.right_hand_cmd_received = True
@@ -217,31 +231,31 @@ class UnitreeSdk2Bridge:
 
         # publish hand state
         for i in range(self.num_hand_motor):
-            self.left_hand_state.motor_state[i].q = obs["left_hand_q"][i]
-            self.left_hand_state.motor_state[i].dq = obs["left_hand_dq"][i]
+            self.left_hand_state.states[i].q = obs["left_hand_q"][i]
+            self.left_hand_state.states[i].dq = obs["left_hand_dq"][i]
         self.left_hand_state_puber.Write(self.left_hand_state)
 
         for i in range(self.num_hand_motor):
-            self.right_hand_state.motor_state[i].q = obs["right_hand_q"][i]
-            self.right_hand_state.motor_state[i].dq = obs["right_hand_dq"][i]
+            self.right_hand_state.states[i].q = obs["right_hand_q"][i]
+            self.right_hand_state.states[i].dq = obs["right_hand_dq"][i]
         self.right_hand_state_puber.Write(self.right_hand_state)
 
     def GetAction(self) -> Tuple[np.ndarray, bool, bool]:
         with self.low_cmd_lock:
             body_q = [self.low_cmd.motor_cmd[i].q for i in range(self.num_body_motor)]
         with self.left_hand_cmd_lock:
-            left_hand_q = [self.left_hand_cmd.motor_cmd[i].q for i in range(self.num_hand_motor)]
+            left_hand_q = [self.left_hand_cmd.cmds[i].q for i in range(self.num_hand_motor)]
         with self.right_hand_cmd_lock:
-            right_hand_q = [self.right_hand_cmd.motor_cmd[i].q for i in range(self.num_hand_motor)]
-        with self.low_cmd_lock and self.left_hand_cmd_lock and self.right_hand_cmd_lock:
-            is_new_action = self.new_low_cmd and self.new_left_hand_cmd and self.new_right_hand_cmd
+            right_hand_q = [self.right_hand_cmd.cmds[i].q for i in range(self.num_hand_motor)]
+        with self.low_cmd_lock, self.left_hand_cmd_lock, self.right_hand_cmd_lock:
+            is_new_action = self.new_low_cmd
             if is_new_action:
                 self.new_low_cmd = False
                 self.new_left_hand_cmd = False
                 self.new_right_hand_cmd = False
 
         return (
-            np.concatenate([body_q[:-7], left_hand_q, body_q[-7:], right_hand_q]),
+            np.concatenate([body_q[:-7], np.asarray(left_hand_q) * JOINT_MAX, body_q[-7:], np.asarray(right_hand_q) * JOINT_MAX]),
             self.cmd_received(),
             is_new_action,
         )

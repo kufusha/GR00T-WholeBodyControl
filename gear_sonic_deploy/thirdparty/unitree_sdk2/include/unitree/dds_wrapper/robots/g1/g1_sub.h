@@ -10,8 +10,6 @@
 
 #include <unitree/idl/hg/LowCmd_.hpp>
 #include <unitree/idl/hg/LowState_.hpp>
-#include <unitree/idl/hg/HandCmd_.hpp>
-#include <unitree/idl/hg/HandState_.hpp>
 #include <unitree/idl/hg/SportModeState_.hpp>
 #include <unitree/idl/go2/MotorStates_.hpp>
 
@@ -89,20 +87,20 @@ public:
     InspireHandState(std::string topic = "rt/inspire/state") : SubscriptionBase<MsgType>(topic) {}
 };
 
-class Dex3LeftHandState : public SubscriptionBase<unitree_hg::msg::dds_::HandState_>
+class Revo2LeftHandState : public SubscriptionBase<unitree_go::msg::dds_::MotorStates_>
 {
 public:
-    using SharedPtr = std::shared_ptr<Dex3LeftHandState>;
+    using SharedPtr = std::shared_ptr<Revo2LeftHandState>;
 
-    Dex3LeftHandState(std::string topic = "rt/dex3/left/state") : SubscriptionBase<MsgType>(topic) {}
+    Revo2LeftHandState(std::string topic = "rt/brainco/left/state") : SubscriptionBase<MsgType>(topic) {}
 };
 
-class Dex3RightHandState : public SubscriptionBase<unitree_hg::msg::dds_::HandState_>
+class Revo2RightHandState : public SubscriptionBase<unitree_go::msg::dds_::MotorStates_>
 {
 public:
-    using SharedPtr = std::shared_ptr<Dex3RightHandState>;
+    using SharedPtr = std::shared_ptr<Revo2RightHandState>;
 
-    Dex3RightHandState(std::string topic = "rt/dex3/right/state") : SubscriptionBase<MsgType>(topic) {}
+    Revo2RightHandState(std::string topic = "rt/brainco/right/state") : SubscriptionBase<MsgType>(topic) {}
 };
 
 } // namespace subscription

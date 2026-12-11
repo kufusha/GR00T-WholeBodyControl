@@ -262,7 +262,12 @@ class TrackingCommand(CommandTerm):
 
         if self.has_dof_mismatch:
             self.body_joint_indices = joint_utils.get_body_joint_indices(self.robot)
-            self.extra_joint_indices = joint_utils.get_hand_joint_indices(self.robot)
+            # Include the passive Revo2 mimic joints when padding body motions.
+            body_indices = set(self.body_joint_indices.tolist())
+            self.extra_joint_indices = torch.tensor(
+                [i for i in range(self.robot_num_dof) if i not in body_indices],
+                dtype=torch.long, device=self.device,
+            )
             self.extra_default_positions = torch.tensor(
                 self.cfg.hand_default_positions or [0.0] * self.extra_num_dof,
                 dtype=torch.float32,

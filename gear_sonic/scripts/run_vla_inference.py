@@ -48,9 +48,7 @@ from gear_sonic.utils.inference.vla_utils import (
     prepare_observation_for_eval,
     should_trigger_new_inference,
 )
-from gear_sonic.utils.teleop.solver.hand.g1_gripper_ik_solver import (
-    G1GripperInverseKinematicsSolver,
-)
+from gear_sonic.utils.revo2 import observation_state, trigger
 from gear_sonic.utils.teleop.zmq.zmq_planner_sender import (
     build_command_message,
     pack_pose_message,
@@ -145,8 +143,8 @@ def pack_latent_action_message(
     Args:
         motion_token: Shape ``[64]`` (flat) or ``[1, 64]``.
         frame_index:  Shape ``[1]``.
-        left_hand_joints:  Shape ``[7]`` or ``[1, 7]``, optional.
-        right_hand_joints: Shape ``[7]`` or ``[1, 7]``, optional.
+        left_hand_joints:  Trigger ``[1]`` or ``[1, 1]``, range [0, 1], optional.
+        right_hand_joints: Trigger ``[1]`` or ``[1, 1]``, range [0, 1], optional.
 
     Returns:
         Packed ZMQ message bytes.
@@ -167,25 +165,10 @@ def pack_latent_action_message(
         "frame_index": frame_index,
     }
 
-    if left_hand_joints is not None:
-        left_hand_joints = np.asarray(left_hand_joints, dtype=np.float32)
-        if left_hand_joints.ndim == 1:
-            if left_hand_joints.shape[0] != 7:
-                raise ValueError(
-                    f"left_hand_joints must have shape [7], got {left_hand_joints.shape}"
-                )
-            left_hand_joints = left_hand_joints.reshape(1, 7)
-        pose_data["left_hand_joints"] = left_hand_joints
+    for side, value in (("left", left_hand_joints), ("right", right_hand_joints)):
+        if value is not None:
+            pose_data[f"{side}_hand_joints"] = trigger(value).astype(np.float32).reshape(1, 1)
 
-    if right_hand_joints is not None:
-        right_hand_joints = np.asarray(right_hand_joints, dtype=np.float32)
-        if right_hand_joints.ndim == 1:
-            if right_hand_joints.shape[0] != 7:
-                raise ValueError(
-                    f"right_hand_joints must have shape [7], got {right_hand_joints.shape}"
-                )
-            right_hand_joints = right_hand_joints.reshape(1, 7)
-        pose_data["right_hand_joints"] = right_hand_joints
 
     return pack_pose_message(pose_data, topic="pose", version=4)
 
@@ -235,15 +218,12 @@ def prepare_observation_from_sensors(
 
     cam_img = camera_msg["images"]["ego_view"]
 
-    # Copy index finger data to middle finger (hardware coupling)
-    state_msg["left_hand_q"][5] = state_msg["left_hand_q"][3]
-    state_msg["left_hand_q"][6] = state_msg["left_hand_q"][4]
-
-    qpos = robot_model.get_configuration_from_actuated_joints(
-        body_actuated_joint_values=state_msg["body_q"],
-        left_hand_actuated_joint_values=state_msg["left_hand_q"],
-        right_hand_actuated_joint_values=state_msg["right_hand_q"],
-    )
+    try:
+        qpos = observation_state(state_msg)
+    except (KeyError, ValueError) as error:
+        if log_errors:
+            print(f"Waiting for valid Revo2 state: {error}", flush=True)
+        return None
 
     video = {"ego_view": cam_img[np.newaxis, np.newaxis]}
     if "left_wrist" in camera_msg["images"]:
@@ -355,12 +335,6 @@ def _inference_worker_loop(
 # ---------------------------------------------------------------------------
 
 
-def _compute_closed_hand_joints(side: str) -> np.ndarray:
-    """Compute closed hand joint positions using G1GripperInverseKinematicsSolver."""
-    side_str = "left" if side.upper() == "L" else "right"
-    solver = G1GripperInverseKinematicsSolver(side=side_str)
-    return solver._get_middle_close_q_desired().astype(np.float32)
-
 
 def main(config: InferenceConfig):
     pause_loop = True
@@ -417,14 +391,14 @@ def main(config: InferenceConfig):
         """Publish initial pose command to move robot to starting position."""
         print("Moving to initial pose")
         left_hand = (
-            _compute_closed_hand_joints("L")
+            np.ones(1, dtype=np.float32)
             if initial_pose_left_hand_closed
-            else np.zeros(7, dtype=np.float32)
+            else np.zeros(1, dtype=np.float32)
         )
         right_hand = (
-            _compute_closed_hand_joints("R")
+            np.ones(1, dtype=np.float32)
             if initial_pose_right_hand_closed
-            else np.zeros(7, dtype=np.float32)
+            else np.zeros(1, dtype=np.float32)
         )
         zmq_message = pack_latent_action_message(
             motion_token=LATENT_INITIAL_MOTION_TOKEN,
@@ -456,14 +430,14 @@ def main(config: InferenceConfig):
         step_period = 1.0 / config.action_publish_rate
 
         left_hand = (
-            _compute_closed_hand_joints("L")
+            np.ones(1, dtype=np.float32)
             if initial_pose_left_hand_closed
-            else np.zeros(7, dtype=np.float32)
+            else np.zeros(1, dtype=np.float32)
         )
         right_hand = (
-            _compute_closed_hand_joints("R")
+            np.ones(1, dtype=np.float32)
             if initial_pose_right_hand_closed
-            else np.zeros(7, dtype=np.float32)
+            else np.zeros(1, dtype=np.float32)
         )
 
         print(

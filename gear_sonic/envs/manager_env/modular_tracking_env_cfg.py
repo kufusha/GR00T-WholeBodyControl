@@ -389,9 +389,9 @@ class MySceneCfg(InteractiveSceneCfg):
             debug_vis=False,
         )
 
-        # Check if robot has hands (43 DOF robots) - used for hand-related sensors
+        # Enable hand sensors for the active Revo2 model.
         robot_type = config.get("robot", {}).get("type", "g1")
-        robot_has_hands = "43dof" in robot_type or "hand" in robot_type
+        robot_has_hands = "revo2" in robot_type or "hand" in robot_type
 
         motion_meta_info_path = config.get("motion_meta_info_path", None)
         motion_meta_info = None
@@ -539,15 +539,15 @@ class MySceneCfg(InteractiveSceneCfg):
                     target_frames=[
                         FrameTransformerCfg.FrameCfg(
                             name="right_hand_thumb",
-                            prim_path="{ENV_REGEX_NS}/Robot/right_hand_thumb_2_link",
+                            prim_path="{ENV_REGEX_NS}/Robot/right_hand_thumb_distal_link",
                         ),
                         FrameTransformerCfg.FrameCfg(
                             name="right_hand_index",
-                            prim_path="{ENV_REGEX_NS}/Robot/right_hand_index_1_link",
+                            prim_path="{ENV_REGEX_NS}/Robot/right_hand_index_distal_link",
                         ),
                         FrameTransformerCfg.FrameCfg(
                             name="right_hand_middle",
-                            prim_path="{ENV_REGEX_NS}/Robot/right_hand_middle_1_link",
+                            prim_path="{ENV_REGEX_NS}/Robot/right_hand_middle_distal_link",
                         ),
                     ],
                 )
@@ -556,9 +556,9 @@ class MySceneCfg(InteractiveSceneCfg):
                 # force_matrix_w gives shape [num_envs, 1, N, 3] - force on Object from each finger link
                 # Configurable via contact_sensor_finger_links (list of link names without Robot/ prefix)
                 # Default: tips + palm (4 links). For fuller grasp detection, use all finger segments:
-                #   [right_hand_palm_link, right_hand_thumb_0_link, right_hand_thumb_1_link,
-                #    right_hand_thumb_2_link, right_hand_index_0_link, right_hand_index_1_link,
-                #    right_hand_middle_0_link, right_hand_middle_1_link]
+                #   [right_hand_palm_link, right_hand_thumb_metacarpal_link, right_hand_thumb_proximal_link,
+                #    right_hand_thumb_distal_link, right_hand_index_proximal_link, right_hand_index_distal_link,
+                #    right_hand_middle_proximal_link, right_hand_middle_distal_link]
                 custom_finger_links = config.get("contact_sensor_finger_links", None)
                 if custom_finger_links is not None:
                     right_finger_tip_bodies = [
@@ -567,9 +567,9 @@ class MySceneCfg(InteractiveSceneCfg):
                 else:
                     # Default: fingertips + palm (4 links)
                     right_finger_tip_bodies = [
-                        "{ENV_REGEX_NS}/Robot/right_hand_thumb_2_link",
-                        "{ENV_REGEX_NS}/Robot/right_hand_index_1_link",
-                        "{ENV_REGEX_NS}/Robot/right_hand_middle_1_link",
+                        "{ENV_REGEX_NS}/Robot/right_hand_thumb_distal_link",
+                        "{ENV_REGEX_NS}/Robot/right_hand_index_distal_link",
+                        "{ENV_REGEX_NS}/Robot/right_hand_middle_distal_link",
                         "{ENV_REGEX_NS}/Robot/right_hand_palm_link",
                     ]
                 self.object_to_hand_contact_sensor = ContactSensorCfg(
@@ -580,9 +580,9 @@ class MySceneCfg(InteractiveSceneCfg):
                 )
 
                 left_finger_tip_bodies = [
-                    "{ENV_REGEX_NS}/Robot/left_hand_thumb_2_link",
-                    "{ENV_REGEX_NS}/Robot/left_hand_index_1_link",
-                    "{ENV_REGEX_NS}/Robot/left_hand_middle_1_link",
+                    "{ENV_REGEX_NS}/Robot/left_hand_thumb_distal_link",
+                    "{ENV_REGEX_NS}/Robot/left_hand_index_distal_link",
+                    "{ENV_REGEX_NS}/Robot/left_hand_middle_distal_link",
                     "{ENV_REGEX_NS}/Robot/left_hand_palm_link",
                 ]
                 self.object_to_left_hand_contact_sensor = ContactSensorCfg(
@@ -696,13 +696,13 @@ class MySceneCfg(InteractiveSceneCfg):
                     "{ENV_REGEX_NS}/Robot/right_wrist_yaw_link",
                     # Right hand
                     "{ENV_REGEX_NS}/Robot/right_hand_palm_link",
-                    "{ENV_REGEX_NS}/Robot/right_hand_index_0_link",
-                    "{ENV_REGEX_NS}/Robot/right_hand_index_1_link",
-                    "{ENV_REGEX_NS}/Robot/right_hand_middle_0_link",
-                    "{ENV_REGEX_NS}/Robot/right_hand_middle_1_link",
-                    "{ENV_REGEX_NS}/Robot/right_hand_thumb_0_link",
-                    "{ENV_REGEX_NS}/Robot/right_hand_thumb_1_link",
-                    "{ENV_REGEX_NS}/Robot/right_hand_thumb_2_link",
+                    "{ENV_REGEX_NS}/Robot/right_hand_index_proximal_link",
+                    "{ENV_REGEX_NS}/Robot/right_hand_index_distal_link",
+                    "{ENV_REGEX_NS}/Robot/right_hand_middle_proximal_link",
+                    "{ENV_REGEX_NS}/Robot/right_hand_middle_distal_link",
+                    "{ENV_REGEX_NS}/Robot/right_hand_thumb_metacarpal_link",
+                    "{ENV_REGEX_NS}/Robot/right_hand_thumb_proximal_link",
+                    "{ENV_REGEX_NS}/Robot/right_hand_thumb_distal_link",
                 ]
                 self.table_to_hand_contact_sensor = ContactSensorCfg(
                     prim_path="{ENV_REGEX_NS}/Table",
@@ -733,13 +733,13 @@ class MySceneCfg(InteractiveSceneCfg):
                     "{ENV_REGEX_NS}/Robot/right_wrist_yaw_link",
                     # Right hand
                     "{ENV_REGEX_NS}/Robot/right_hand_palm_link",
-                    "{ENV_REGEX_NS}/Robot/right_hand_index_0_link",
-                    "{ENV_REGEX_NS}/Robot/right_hand_index_1_link",
-                    "{ENV_REGEX_NS}/Robot/right_hand_middle_0_link",
-                    "{ENV_REGEX_NS}/Robot/right_hand_middle_1_link",
-                    "{ENV_REGEX_NS}/Robot/right_hand_thumb_0_link",
-                    "{ENV_REGEX_NS}/Robot/right_hand_thumb_1_link",
-                    "{ENV_REGEX_NS}/Robot/right_hand_thumb_2_link",
+                    "{ENV_REGEX_NS}/Robot/right_hand_index_proximal_link",
+                    "{ENV_REGEX_NS}/Robot/right_hand_index_distal_link",
+                    "{ENV_REGEX_NS}/Robot/right_hand_middle_proximal_link",
+                    "{ENV_REGEX_NS}/Robot/right_hand_middle_distal_link",
+                    "{ENV_REGEX_NS}/Robot/right_hand_thumb_metacarpal_link",
+                    "{ENV_REGEX_NS}/Robot/right_hand_thumb_proximal_link",
+                    "{ENV_REGEX_NS}/Robot/right_hand_thumb_distal_link",
                 ]
                 self.object_to_robot_contact_sensor = ContactSensorCfg(
                     prim_path="{ENV_REGEX_NS}/Object",
@@ -996,6 +996,11 @@ class ModularTrackingEnvCfg(ManagerBasedRLEnvCfg):
         )
 
         robot_mapping = {
+            "g1_revo2": {
+                "robot_cfg": g1.G1_REVO2_CFG,
+                "action_scale": g1.G1_REVO2_ACTION_SCALE,
+                "isaaclab_to_mujoco_mapping": g1.G1_ISAACLAB_TO_MUJOCO_MAPPING,
+            },
             "g1_model_12_dex": {
                 "robot_cfg": g1.G1_CYLINDER_MODEL_12_DEX_CFG,
                 "action_scale": g1.G1_MODEL_12_ACTION_SCALE,

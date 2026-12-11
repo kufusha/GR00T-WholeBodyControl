@@ -110,7 +110,6 @@ just run g1_deploy_onnx_ref lo policy/release/model_decoder.onnx reference/examp
 
 **Hand & Compliance Control:**
 - `--set-compliance <value>`: Set initial VR 3-point compliance (0.01 = rigid, 0.5 = compliant; default: `0.5,0.5,0.0`). Can specify 1 value (applied to both hands) or 3 comma-separated values (`left_wrist,right_wrist,head`). Runtime keyboard controls: `g/h` = left hand ±0.1, `b/v` = right hand ±0.1.
-- `--max-close-ratio <value>`: Set initial hand max close ratio (0.2–1.0; default: 1.0 = full closure allowed). Runtime keyboard controls: `x/c` = ±0.1.
 
 **Logging (CLI flags):**
 - **Debug / analysis logs (write a single CSV file)**:

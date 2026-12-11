@@ -87,7 +87,7 @@ class UniversalTokenModule(nn.Module):
         reencode_smpl_g1_recon=False,
         meta_action_dim=None,  # For hierarchical policies with split actions
         body_action_dim=None,  # For separate body decoder (e.g., 29 body joints)
-        hand_action_dim=None,  # For separate hand decoder (e.g., 14 hand joints)
+        hand_action_dim=None,  # Separate Revo2 trigger decoder (left and right)
         freeze_encoders=False,
         freeze_decoders=False,
         freeze_quantizer=False,
@@ -140,8 +140,8 @@ class UniversalTokenModule(nn.Module):
                 where the top-level action differs from the full joint count.
             body_action_dim: Dimensionality of body joints for split
                 body / hand decoding (default 29).
-            hand_action_dim: Dimensionality of hand joints for split
-                body / hand decoding (default 14).
+            hand_action_dim: Dimensionality of Revo2 trigger inputs for split
+                body / hand decoding (default 2).
             freeze_encoders: Freeze all encoder parameters after init.
             freeze_decoders: Freeze all decoder parameters after init.
             freeze_quantizer: Freeze quantizer parameters after init.
@@ -351,7 +351,7 @@ class UniversalTokenModule(nn.Module):
             "token_flattened": self.token_dim * self.max_num_tokens,
             "action": self.actions_dim,
             "meta_action": meta_action_dim,  # For hierarchical policies
-            "hand_action": hand_action_dim or 14,  # 14 hand joints default
+            "hand_action": hand_action_dim or 2,  # Left and right Revo2 triggers
             "body_action": body_action_dim or 29,  # 29 body joints default
         }
         for k, v in self.tokenizer_obs_dims.items():

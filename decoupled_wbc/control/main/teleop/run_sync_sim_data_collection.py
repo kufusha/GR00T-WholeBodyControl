@@ -167,7 +167,8 @@ def main(config: SyncSimDataCollectionConfig):
                         config.save_img_obs,
                     )
                     # exporting data
-                    exporter.add_frame(frame)
+                    if frame is not None:
+                        exporter.add_frame(frame)
 
                     # if done and task_completion_hold_count is 0, save the episode
                     need_reset = episode_manager.check_export_and_completion(exporter)

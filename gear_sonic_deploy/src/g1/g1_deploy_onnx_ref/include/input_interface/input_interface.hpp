@@ -132,7 +132,7 @@ public:
       return has_vr_5point_control_;
     }
 
-    /// @return True if this interface provides Dex3 hand joint targets (7 DOF per hand).
+    /// @return True if this interface provides Revo2 trigger values (one per hand).
     virtual bool HasHandJoints() const {
       return has_hand_joints_;
     }
@@ -256,29 +256,6 @@ public:
         std::cout << "[Compliance] Right hand: " <<  GetVR3PointCompliance()[1] << std::endl;
     }
 
-    // =========================================================================
-    // Hand max close ratio control (keyboard-controlled via X/C keys)
-    // Controls how much the Dex3 hands can close (0.2 = 80% open, 1.0 = fully closed)
-    // =========================================================================
-    
-    // Get the current max close ratio (keyboard-controlled)
-    virtual double GetMaxCloseRatio() const {
-        return max_close_ratio_;
-    }
-    
-    // Set initial max close ratio (from command line or initialization)
-    virtual void SetMaxCloseRatio(double ratio) {
-        max_close_ratio_.store(std::clamp(ratio, 0.2, 1.0), std::memory_order_relaxed);
-    }
-    
-    // Adjust max close ratio by delta (X = +0.1, C = -0.1), clipped to [0.2, 1.0]
-    virtual void AdjustMaxCloseRatio(double delta) {
-        double new_val = std::clamp(max_close_ratio_.load(std::memory_order_relaxed) + delta, 0.2, 1.0);
-        max_close_ratio_.store(new_val, std::memory_order_relaxed);
-        std::cout << "[InputInterface] Max close ratio adjusted to: " << new_val 
-                  << " (range: 0.2-1.0, higher = more closed)" << std::endl;
-    }
-
     // ------------------------------------------------------------------
     // VR 5-point tracking (3-point + 2 extra body trackers)
     // Layout: [left_wrist, right_wrist, head, tracker1, tracker2] × xyz
@@ -331,37 +308,12 @@ public:
     // Hand / upper-body joint accessors
     // ------------------------------------------------------------------
 
-    /**
-     * @brief Get 7-DOF Dex3 hand joint positions.
-     * @param is_left  true → left hand, false → right hand.
-     * @return {true, joints} if hand joint data is available; {false, defaults} otherwise.
-     *         Default left  = {0, 0,  1.75, -1.57, -1.75, -1.57, -1.75}
-     *         Default right = {0, 0, -1.75,  1.57,  1.75,  1.57,  1.75}
-     */
-    virtual std::pair<bool, std::array<double, 7>> GetHandPose(bool is_left) const {
-        if(!has_hand_joints_) {
-            if(is_left) {
-                return {false, {0, 0, 1.75, -1.57, -1.75, -1.57, -1.75 }};
-            } else {
-                return {false, {0, 0, -1.75,  1.57,  1.75,  1.57,  1.75 }};
-            }
-        }
-        if(is_left) {
-            auto buffered_data = left_hand_joint_.GetDataWithTime();
-            if (buffered_data.data) {
-                return {true, *buffered_data.data};
-            }
-            else {
-                return {false, {0, 0, 1.75, -1.57, -1.75, -1.57, -1.75 }};
-            }
-        } else {
-            auto buffered_data = right_hand_joint_.GetDataWithTime();
-            if (buffered_data.data) {
-                return {true, *buffered_data.data};
-            } else {
-                return {false, {0, 0, -1.75,  1.57,  1.75,  1.57,  1.75 }};
-            }
-        }
+    /// Return a fresh PICO trigger value in [0, 1], or no hand input.
+    virtual std::pair<bool, std::array<double, 1>> GetHandPose(bool is_left) const {
+        if (!has_hand_joints_) { return {false, {0.0}}; }
+        const auto data = (is_left ? left_hand_joint_ : right_hand_joint_).GetDataWithTime();
+        if (!data.data || data.GetAgeMs() > 500.0) { return {false, {0.0}}; }
+        return {true, *data.data};
     }
 
     /// @brief Get upper-body joint target positions (17 DOF, radians).
@@ -460,7 +412,7 @@ protected:
     InputType type_ = InputType::UNKNOWN;             ///< Concrete input source tag.
     std::atomic<bool> has_vr_3point_control_{false};  ///< VR 3-point tracking available.
     std::atomic<bool> has_vr_5point_control_{false};  ///< VR 5-point tracking available.
-    std::atomic<bool> has_hand_joints_{false};        ///< Dex3 hand joint data available.
+    std::atomic<bool> has_hand_joints_{false};        ///< Revo2 hand joint data available.
     std::atomic<bool> has_external_token_state_{false}; ///< External token-state vector available.
     std::atomic<bool> has_upper_body_control_{false}; ///< Upper-body 17-DOF targets available.
 
@@ -484,18 +436,14 @@ protected:
     /// Upper-body target joint velocities (17 DOF, rad/s).
     DataBuffer<std::array<double, 17>> upper_body_joint_velocities_;
     
-    /// Left-hand Dex3 joint positions (7 DOF).
-    DataBuffer<std::array<double, 7>> left_hand_joint_;
-    /// Right-hand Dex3 joint positions (7 DOF).
-    DataBuffer<std::array<double, 7>> right_hand_joint_;
+    /// Left-hand Revo2 trigger value in [0, 1].
+    DataBuffer<std::array<double, 1>> left_hand_joint_;
+    /// Right-hand Revo2 trigger value in [0, 1].
+    DataBuffer<std::array<double, 1>> right_hand_joint_;
     
     /// Arbitrary external token-state vector (e.g. latent codes from a remote model).
     DataBuffer<std::vector<double>> external_token_state_;
 
-    /// Keyboard-controlled max close ratio for Dex3 hands.
-    /// Adjusted via keyboard (X = +0.1, C = −0.1), clamped to [0.2, 1.0].
-    /// 1.0 = fully closed allowed (default); use --max-close-ratio CLI arg to limit.
-    std::atomic<double> max_close_ratio_{1.0};
 
     /// Shared stdin buffer – the InterfaceManager pushes non-manager keys here
     /// for the currently-active interface to consume via ReadStdinChar().

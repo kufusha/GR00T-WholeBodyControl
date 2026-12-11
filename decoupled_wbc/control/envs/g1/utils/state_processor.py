@@ -1,13 +1,13 @@
 import time
+import threading
 
 import numpy as np
 from unitree_sdk2py.comm.motion_switcher.motion_switcher_client import (
     MotionSwitcherClient,
 )
 from unitree_sdk2py.core.channel import ChannelSubscriber
-from unitree_sdk2py.idl.unitree_go.msg.dds_ import LowState_ as LowState_go
+from unitree_sdk2py.idl.unitree_go.msg.dds_ import LowState_ as LowState_go, MotorStates_
 from unitree_sdk2py.idl.unitree_hg.msg.dds_ import (
-    HandState_,
     IMUState_,
     LowState_ as LowState_hg,
     OdoState_,
@@ -109,35 +109,24 @@ class BodyStateProcessor:
 
 class HandStateProcessor:
     def __init__(self, is_left: bool = True):
-        self.is_left = is_left
-        if self.is_left:
-            self.state_sub = ChannelSubscriber("rt/dex3/left/state", HandState_)
-        else:
-            self.state_sub = ChannelSubscriber("rt/dex3/right/state", HandState_)
-
-        self.state_sub.Init(None, 0)
-        self.state_sub.Init(None, 0)
+        side = "left" if is_left else "right"
+        self.lock = threading.Lock()
         self.state = None
-        self.num_dof = 7  # for single hand
+        self.received = 0.
+        self.state_sub = ChannelSubscriber(f"rt/brainco/{side}/state", MotorStates_)
+        self.state_sub.Init(self._receive, 1)
 
-    def _prepare_low_state(self) -> np.ndarray:
-        self.state = self.state_sub.Read()
+    def _receive(self, message):
+        with self.lock:
+            self.state = message
+            self.received = time.monotonic()
 
-        if not self.state:
-            print("No state received")
-            return
-
-        state_data = (
-            np.concatenate(
-                [
-                    [self.state.motor_state[i].q for i in range(self.num_dof)],
-                    [self.state.motor_state[i].dq for i in range(self.num_dof)],
-                    [self.state.motor_state[i].tau_est for i in range(self.num_dof)],
-                    [self.state.motor_state[i].ddq for i in range(self.num_dof)],
-                ],
-                axis=0,
-            )
-            .astype(np.float64)
-            .reshape(1, -1)
-        )
-        return state_data
+    def _prepare_low_state(self):
+        with self.lock:
+            message, received = self.state, self.received
+        if message is None or time.monotonic() - received > .5 or len(message.states) != 6:
+            return None
+        values = np.array([[m.q, m.dq, m.tau_est] for m in message.states], dtype=np.float64).T
+        if not np.isfinite(values).all() or (values[0] < 0).any() or (values[0] > 1).any():
+            return None
+        return values

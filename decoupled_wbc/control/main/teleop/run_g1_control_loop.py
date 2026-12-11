@@ -191,7 +191,7 @@ def main(config: ControlLoopConfig):
                 if last_teleop_cmd:
                     msg.update(
                         {
-                            "action": wbc_action["q"],
+                            "revo2_action": wbc_action,
                             "action.eef": last_teleop_cmd.get("wrist_pose", DEFAULT_WRIST_POSE),
                             "base_height_command": last_teleop_cmd.get(
                                 "base_height_command", DEFAULT_BASE_HEIGHT

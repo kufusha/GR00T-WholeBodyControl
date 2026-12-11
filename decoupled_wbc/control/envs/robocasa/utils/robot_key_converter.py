@@ -44,26 +44,10 @@ class Gr00tJointInfo:
         if self.robot_model.supplemental_info is None:
             raise ValueError("Robot model must have supplemental_info")
 
-        # Get joint names and indices
-        body_names = self.robot_model.supplemental_info.body_actuated_joints
-        left_hand_names = self.robot_model.supplemental_info.left_hand_actuated_joints
-        right_hand_names = self.robot_model.supplemental_info.right_hand_actuated_joints
-
-        body_indices = self.robot_model.get_joint_group_indices("body")
-        left_hand_indices = self.robot_model.get_joint_group_indices("left_hand")
-        right_hand_indices = self.robot_model.get_joint_group_indices("right_hand")
-
-        # Create a dictionary mapping index to name
-        index_to_name = {}
-        for name, idx in zip(body_names, body_indices):
-            index_to_name[idx] = self.robocasa_body_prefix + name
-        for name, idx in zip(left_hand_names, left_hand_indices):
-            index_to_name[idx] = self.robocasa_gripper_prefix + "left_" + name
-        for name, idx in zip(right_hand_names, right_hand_indices):
-            index_to_name[idx] = self.robocasa_gripper_prefix + "right_" + name
-        sorted_indices = sorted(index_to_name.keys())
-        all_actuated_joint_names = [index_to_name[idx] for idx in sorted_indices]
-        return all_actuated_joint_names
+        body = [self.robocasa_body_prefix + name for name in self.body_actuated_joint_names]
+        left = [self.robocasa_gripper_prefix + "left_" + name for name in self.left_hand_actuated_joint_names]
+        right = [self.robocasa_gripper_prefix + "right_" + name for name in self.right_hand_actuated_joint_names]
+        return body[:22] + left + body[22:] + right
 
     def _get_gr00t_body_actuated_joint_name_to_index(self) -> Dict[str, int]:
         """Get dictionary mapping gr00t actuated joint names to indices."""
@@ -83,12 +67,8 @@ class Gr00tJointInfo:
             raise ValueError("Robot model must have supplemental_info")
         left_hand_names = self.robot_model.supplemental_info.left_hand_actuated_joints
         right_hand_names = self.robot_model.supplemental_info.right_hand_actuated_joints
-        left_hand_indices = self.robot_model.get_joint_group_indices("left_hand")
-        right_hand_indices = self.robot_model.get_joint_group_indices("right_hand")
-        sorted_left_hand_indices = np.argsort(left_hand_indices)
-        sorted_right_hand_indices = np.argsort(right_hand_indices)
-        sorted_left_hand_names = [left_hand_names[i] for i in sorted_left_hand_indices]
-        sorted_right_hand_names = [right_hand_names[i] for i in sorted_right_hand_indices]
+        sorted_left_hand_names = left_hand_names
+        sorted_right_hand_names = right_hand_names
         return (
             {
                 self.robocasa_gripper_prefix + "left_" + name: ii
@@ -180,7 +160,7 @@ class Gr00tObsActionConverter:
                 continue
             actuator_indices = self.robosuite_robot_model._ref_actuators_indexes_dict[part_name]
             actuator_names = [
-                self.robosuite_robot_model.sim.model.actuator_id2name(j) for j in actuator_indices
+                self.robosuite_robot_model.sim.model.joint_id2name(self.robosuite_robot_model.sim.model.actuator_trnid[j][0]) for j in actuator_indices
             ]
             robocasa_actuator_names_for_each_part[part_name] = actuator_names
         return robocasa_actuator_names_for_each_part
@@ -269,11 +249,13 @@ class Gr00tObsActionConverter:
         elif obs_type == "left_gripper":
             actuated_q = np.zeros(self.gripper_dof // 2)
             for i, jn in enumerate(joint_names):
-                actuated_q[self.gr00t_gripper_joint_name_to_index["left"][jn]] = q[i]
+                if jn in self.gr00t_gripper_joint_name_to_index["left"]:
+                    actuated_q[self.gr00t_gripper_joint_name_to_index["left"][jn]] = q[i]
         elif obs_type == "right_gripper":
             actuated_q = np.zeros(self.gripper_dof // 2)
             for i, jn in enumerate(joint_names):
-                actuated_q[self.gr00t_gripper_joint_name_to_index["right"][jn]] = q[i]
+                if jn in self.gr00t_gripper_joint_name_to_index["right"]:
+                    actuated_q[self.gr00t_gripper_joint_name_to_index["right"][jn]] = q[i]
         elif obs_type == "whole":
             actuated_q = np.zeros(self.whole_dof)
             for i, jn in enumerate(joint_names):
@@ -297,5 +279,13 @@ class Gr00tObsActionConverter:
         """
         q = np.zeros(len(joint_names))
         for i, jn in enumerate(joint_names):
-            q[i] = q_in_actuated_order[self.gr00t_joint_name_to_index[jn]]
+            if jn in self.gr00t_joint_name_to_index:
+                q[i] = q_in_actuated_order[self.gr00t_joint_name_to_index[jn]]
+            elif "_hand_" in jn and "_distal_joint" in jn:
+                finger = jn.split("_hand_")[1].split("_distal")[0]
+                multiplier = {"thumb": 1.0945, "index": 1.131, "middle": 1.267, "ring": 1.252, "pinky": 1.271}[finger]
+                driver = jn.replace("_distal_joint", "_proximal_joint")
+                q[i] = multiplier * q_in_actuated_order[self.gr00t_joint_name_to_index[driver]]
+            else:
+                raise ValueError(f"Unknown joint {jn}")
         return q

@@ -9,6 +9,7 @@ from typing import Any, Dict
 import numpy as np
 
 from gear_sonic.data.robot_model.robot_model import RobotModel
+from gear_sonic.utils.revo2 import STATE_SLICES
 
 
 def concat_action(robot_model: RobotModel, goal: Dict[str, Any]) -> Dict[str, Any]:
@@ -46,18 +47,13 @@ def prepare_observation_for_eval(robot_model: RobotModel, obs: dict) -> dict:
     assert "q" in obs, "q is not in the observation"
 
     whole_q = obs["q"]
-    assert whole_q.shape[-1] == robot_model.num_joints, "q has wrong shape"
+    assert whole_q.shape[-1] == 41, "Revo2 observation.state must have 41 values"
 
     if "state" not in obs:
         obs["state"] = {}
 
-    obs["state"]["left_arm"] = whole_q[..., robot_model.get_joint_group_indices("left_arm")]
-    obs["state"]["right_arm"] = whole_q[..., robot_model.get_joint_group_indices("right_arm")]
-    obs["state"]["waist"] = whole_q[..., robot_model.get_joint_group_indices("waist")]
-    obs["state"]["left_leg"] = whole_q[..., robot_model.get_joint_group_indices("left_leg")]
-    obs["state"]["right_leg"] = whole_q[..., robot_model.get_joint_group_indices("right_leg")]
-    obs["state"]["left_hand"] = whole_q[..., robot_model.get_joint_group_indices("left_hand")]
-    obs["state"]["right_hand"] = whole_q[..., robot_model.get_joint_group_indices("right_hand")]
+    for name, (start, end) in STATE_SLICES.items():
+        obs["state"][name] = whole_q[..., start:end]
 
     return obs
 

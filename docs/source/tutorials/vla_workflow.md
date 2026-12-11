@@ -37,8 +37,8 @@ This means the VLA only needs to reason about *what* to do — SONIC handles the
 all come for free from the pretrained controller. The result is a system that can
 walk, reach, grasp, and manipulate simultaneously.
 
-The full action space per inference step is 78-dimensional: 64-dim motion token +
-7-dim left hand joints + 7-dim right hand joints.
+The full action space per inference step is 66-dimensional: 64-dim motion token +
+1-dim left trigger + 1-dim right trigger.
 
 ## Step 1: Data Collection
 
@@ -206,3 +206,13 @@ python gear_sonic/scripts/launch_inference.py \
 
 For iterating on a task, repeat Steps 1–3: collect more data, fine-tune again
 (or continue from an existing checkpoint), and redeploy.
+
+
+Revo2 datasets use six measured motor values per hand and one normalized trigger
+per hand for the learned action. Existing VLA checkpoints trained with seven
+hand joint targets are incompatible: configure/train the policy with the new
+`meta/modality.json` and six-dimensional hand states / one-dimensional hand
+actions. Keep the field names `left_hand_joints` and `right_hand_joints`, but do
+not reshape seven-value outputs into a trigger. The inference client rejects
+such outputs. After a control restart, publish released triggers (`0`) before
+requesting a grasp so the Revo2 sequence can re-arm.

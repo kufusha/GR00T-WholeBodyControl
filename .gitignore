@@ -219,3 +219,13 @@ models/
 # Downloaded from HuggingFace (hf download)
 sample_data/
 sonic_release/
+
+# Revo2 description assets are source files, not downloaded training data.
+!/gear_sonic/data/
+/gear_sonic/data/**
+!/gear_sonic/data/**/
+!/gear_sonic/data/**/meshes/revo2/**
+!/decoupled_wbc/dexmg/gr00trobocasa/robocasa/models/
+/decoupled_wbc/dexmg/gr00trobocasa/robocasa/models/**
+!/decoupled_wbc/dexmg/gr00trobocasa/robocasa/models/**/
+!/decoupled_wbc/dexmg/gr00trobocasa/robocasa/models/assets/robots/unitree_g1/revo2/**

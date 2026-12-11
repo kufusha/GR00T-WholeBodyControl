@@ -18,6 +18,7 @@ import xml.etree.ElementTree as ET
 import mujoco
 import mujoco.viewer
 import numpy as np
+from gear_sonic.utils.revo2 import JOINT_MAX, motor_joint_names
 from scipy.spatial.transform import Rotation
 from unitree_sdk2py.core.channel import ChannelFactoryInitialize
 
@@ -234,11 +235,11 @@ class DefaultEnv:
                 ]
             ):
                 self.body_joint_index.append(i)
-            elif "left_hand" in name:
-                self.left_hand_index.append(i)
-            elif "right_hand" in name:
-                self.right_hand_index.append(i)
 
+
+        if self.num_hand_dof:
+            self.left_hand_index = [self.mj_model.joint(name).id for name in motor_joint_names("left")]
+            self.right_hand_index = [self.mj_model.joint(name).id for name in motor_joint_names("right")]
         assert len(self.body_joint_index) == self.robot.NUM_JOINTS
         assert len(self.left_hand_index) == self.robot.NUM_HAND_JOINTS
         assert len(self.right_hand_index) == self.robot.NUM_HAND_JOINTS
@@ -246,6 +247,17 @@ class DefaultEnv:
         self.body_joint_index = np.array(self.body_joint_index)
         self.left_hand_index = np.array(self.left_hand_index)
         self.right_hand_index = np.array(self.right_hand_index)
+        for part, ids in (("body", self.body_joint_index), ("left_hand", self.left_hand_index), ("right_hand", self.right_hand_index)):
+            ids = np.asarray(ids, dtype=int)
+            setattr(self, f"{part}_qpos", self.mj_model.jnt_qposadr[ids])
+            setattr(self, f"{part}_qvel", self.mj_model.jnt_dofadr[ids])
+            actuators = [int(np.flatnonzero(self.mj_model.actuator_trnid[:, 0] == i)[0]) for i in ids]
+            setattr(self, f"{part}_actuators", np.asarray(actuators, dtype=int))
+        self.torques = np.zeros(self.mj_model.nu)
+        self.torque_limit = np.max(np.abs(self.mj_model.actuator_ctrlrange), axis=1)
+        self._hand_targets = {side: self.mj_data.qpos[getattr(self, f"{side}_hand_qpos")].copy()
+                              for side in ("left", "right")}
+
 
     def init_renderers(self):
         self.renderers = {}
@@ -277,12 +289,12 @@ class DefaultEnv:
                         + self.unitree_bridge.low_cmd.motor_cmd[i].kp
                         * (
                             self.unitree_bridge.low_cmd.motor_cmd[i].q
-                            - self.mj_data.qpos[self.body_joint_index[i] + self.qpos_offset - 1]
+                            - self.mj_data.qpos[self.body_qpos[i]]
                         )
                         + self.unitree_bridge.low_cmd.motor_cmd[i].kd
                         * (
                             self.unitree_bridge.low_cmd.motor_cmd[i].dq
-                            - self.mj_data.qvel[self.body_joint_index[i] + self.qvel_offset - 1]
+                            - self.mj_data.qvel[self.body_qvel[i]]
                         )
                     )
         return body_torques
@@ -298,37 +310,23 @@ class DefaultEnv:
         return self.mj_data.qvel[:6]
 
     def compute_hand_torques(self) -> np.ndarray:
-        left_hand_torques = np.zeros(self.num_hand_dof)
-        right_hand_torques = np.zeros(self.num_hand_dof)
-        if self.unitree_bridge is not None and self.unitree_bridge.low_cmd:
-            for i in range(self.unitree_bridge.num_hand_motor):
-                left_hand_torques[i] = (
-                    self.unitree_bridge.left_hand_cmd.motor_cmd[i].tau
-                    + self.unitree_bridge.left_hand_cmd.motor_cmd[i].kp
-                    * (
-                        self.unitree_bridge.left_hand_cmd.motor_cmd[i].q
-                        - self.mj_data.qpos[self.left_hand_index[i] + self.qpos_offset - 1]
-                    )
-                    + self.unitree_bridge.left_hand_cmd.motor_cmd[i].kd
-                    * (
-                        self.unitree_bridge.left_hand_cmd.motor_cmd[i].dq
-                        - self.mj_data.qvel[self.left_hand_index[i] + self.qvel_offset - 1]
-                    )
-                )
-                right_hand_torques[i] = (
-                    self.unitree_bridge.right_hand_cmd.motor_cmd[i].tau
-                    + self.unitree_bridge.right_hand_cmd.motor_cmd[i].kp
-                    * (
-                        self.unitree_bridge.right_hand_cmd.motor_cmd[i].q
-                        - self.mj_data.qpos[self.right_hand_index[i] + self.qpos_offset - 1]
-                    )
-                    + self.unitree_bridge.right_hand_cmd.motor_cmd[i].kd
-                    * (
-                        self.unitree_bridge.right_hand_cmd.motor_cmd[i].dq
-                        - self.mj_data.qvel[self.right_hand_index[i] + self.qvel_offset - 1]
-                    )
-                )
-        return np.concatenate((left_hand_torques, right_hand_torques))
+        torques = []
+        for side in ("left", "right"):
+            ids = getattr(self, f"{side}_hand_qpos")
+            pos = self.mj_data.qpos[ids]
+            vel = self.mj_data.qvel[getattr(self, f"{side}_hand_qvel")]
+            if not self.num_hand_dof or self.unitree_bridge is None:
+                torques.append(np.zeros(self.num_hand_dof))
+                continue
+            with getattr(self.unitree_bridge, f"{side}_hand_cmd_lock"):
+                cmd = getattr(self.unitree_bridge, f"{side}_hand_cmd").cmds
+                target = np.array([motor.q for motor in cmd]) * JOINT_MAX
+                speed = np.array([motor.dq for motor in cmd])
+            # Approximate the service speed limit; gains are simulation parameters.
+            step = speed * np.array([2.5303, 2.6175, 2.2685, 2.2685, 2.2685, 2.2685]) * self.sim_dt
+            self._hand_targets[side] += np.clip(target - self._hand_targets[side], -step, step)
+            torques.append(15 * (self._hand_targets[side] - pos) - .5 * vel)
+        return np.concatenate(torques)
 
     def compute_body_qpos(self) -> np.ndarray:
         body_qpos = np.zeros(self.num_body_dof)
@@ -341,8 +339,8 @@ class DefaultEnv:
         hand_qpos = np.zeros(self.num_hand_dof * 2)
         if self.unitree_bridge is not None and self.unitree_bridge.low_cmd:
             for i in range(self.unitree_bridge.num_hand_motor):
-                hand_qpos[i] = self.unitree_bridge.left_hand_cmd.motor_cmd[i].q
-                hand_qpos[i + self.num_hand_dof] = self.unitree_bridge.right_hand_cmd.motor_cmd[i].q
+                hand_qpos[i] = self.unitree_bridge.left_hand_cmd.cmds[i].q * JOINT_MAX[i]
+                hand_qpos[i + self.num_hand_dof] = self.unitree_bridge.right_hand_cmd.cmds[i].q * JOINT_MAX[i]
         return hand_qpos
 
     def prepare_obs(self) -> Dict[str, any]:
@@ -370,19 +368,19 @@ class DefaultEnv:
         )
         obs["secondary_imu_vel"] = pose[7:13]
 
-        obs["body_q"] = self.mj_data.qpos[self.body_joint_index + 7 - 1]
-        obs["body_dq"] = self.mj_data.qvel[self.body_joint_index + 6 - 1]
-        obs["body_ddq"] = self.mj_data.qacc[self.body_joint_index + 6 - 1]
-        obs["body_tau_est"] = self.mj_data.actuator_force[self.body_joint_index - 1]
+        obs["body_q"] = self.mj_data.qpos[self.body_qpos]
+        obs["body_dq"] = self.mj_data.qvel[self.body_qvel]
+        obs["body_ddq"] = self.mj_data.qacc[self.body_qvel]
+        obs["body_tau_est"] = self.mj_data.actuator_force[self.body_actuators]
         if self.num_hand_dof > 0:
-            obs["left_hand_q"] = self.mj_data.qpos[self.left_hand_index + self.qpos_offset - 1]
-            obs["left_hand_dq"] = self.mj_data.qvel[self.left_hand_index + self.qvel_offset - 1]
-            obs["left_hand_ddq"] = self.mj_data.qacc[self.left_hand_index + self.qvel_offset - 1]
-            obs["left_hand_tau_est"] = self.mj_data.actuator_force[self.left_hand_index - 1]
-            obs["right_hand_q"] = self.mj_data.qpos[self.right_hand_index + self.qpos_offset - 1]
-            obs["right_hand_dq"] = self.mj_data.qvel[self.right_hand_index + self.qvel_offset - 1]
-            obs["right_hand_ddq"] = self.mj_data.qacc[self.right_hand_index + self.qvel_offset - 1]
-            obs["right_hand_tau_est"] = self.mj_data.actuator_force[self.right_hand_index - 1]
+            obs["left_hand_q"] = np.clip(self.mj_data.qpos[self.left_hand_qpos] / JOINT_MAX, 0., 1.)
+            obs["left_hand_dq"] = self.mj_data.qvel[self.left_hand_qvel] / JOINT_MAX
+            obs["left_hand_ddq"] = self.mj_data.qacc[self.left_hand_qvel] / JOINT_MAX
+            obs["left_hand_tau_est"] = np.zeros(6)  # No motor-current model.
+            obs["right_hand_q"] = np.clip(self.mj_data.qpos[self.right_hand_qpos] / JOINT_MAX, 0., 1.)
+            obs["right_hand_dq"] = self.mj_data.qvel[self.right_hand_qvel] / JOINT_MAX
+            obs["right_hand_ddq"] = self.mj_data.qacc[self.right_hand_qvel] / JOINT_MAX
+            obs["right_hand_tau_est"] = np.zeros(6)  # No motor-current model.
         obs["time"] = self.mj_data.time
         return obs
 
@@ -415,18 +413,14 @@ class DefaultEnv:
         body_torques = self.compute_body_torques()
         hand_torques = self.compute_hand_torques()
         # -1: actuator array is 0-based while joint indices from the model are 1-based
-        self.torques[self.body_joint_index - 1] = body_torques
+        self.torques[self.body_actuators] = body_torques
         if self.num_hand_dof > 0:
-            self.torques[self.left_hand_index - 1] = hand_torques[: self.num_hand_dof]
-            self.torques[self.right_hand_index - 1] = hand_torques[self.num_hand_dof :]
+            self.torques[self.left_hand_actuators] = hand_torques[: self.num_hand_dof]
+            self.torques[self.right_hand_actuators] = hand_torques[self.num_hand_dof :]
 
         self.torques = np.clip(self.torques, -self.torque_limit, self.torque_limit)
 
-        if self.config["FREE_BASE"]:
-            # Prepend 6 zeros for the floating-base root DOF actuators
-            self.mj_data.ctrl = np.concatenate((np.zeros(6), self.torques))
-        else:
-            self.mj_data.ctrl = self.torques
+        self.mj_data.ctrl[:] = self.torques
         mujoco.mj_step(self.mj_model, self.mj_data)
 
         self.check_fall()

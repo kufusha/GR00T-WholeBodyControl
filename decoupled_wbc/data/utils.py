@@ -1,3 +1,5 @@
+import numpy as np
+from decoupled_wbc.control.utils.revo2 import STATE_SLICES, motor_joint_names, observation_state, trigger, vector
 from decoupled_wbc.control.robot_model.robot_model import RobotModel
 from decoupled_wbc.data.constants import RS_VIEW_CAMERA_HEIGHT, RS_VIEW_CAMERA_WIDTH
 
@@ -6,13 +8,13 @@ def get_modality_config(robot_model: RobotModel, add_stereo_camera: bool = False
     """
     Get the modality config for the robot model.
     """
-    left_hand_indices = sorted(robot_model.get_joint_group_indices("left_hand"))
-    right_hand_indices = sorted(robot_model.get_joint_group_indices("right_hand"))
-    left_arm_indices = sorted(robot_model.get_joint_group_indices("left_arm"))
-    right_arm_indices = sorted(robot_model.get_joint_group_indices("right_arm"))
-    waist_indices = sorted(robot_model.get_joint_group_indices("waist"))
-    left_leg_indices = sorted(robot_model.get_joint_group_indices("left_leg"))
-    right_leg_indices = sorted(robot_model.get_joint_group_indices("right_leg"))
+    left_hand_indices = list(range(*STATE_SLICES["left_hand"]))
+    right_hand_indices = list(range(*STATE_SLICES["right_hand"]))
+    left_arm_indices = list(range(*STATE_SLICES["left_arm"]))
+    right_arm_indices = list(range(*STATE_SLICES["right_arm"]))
+    waist_indices = list(range(*STATE_SLICES["waist"]))
+    left_leg_indices = list(range(*STATE_SLICES["left_leg"]))
+    right_leg_indices = list(range(*STATE_SLICES["right_leg"]))
 
     modality_config = {
         "state": {
@@ -43,9 +45,9 @@ def get_modality_config(robot_model: RobotModel, add_stereo_camera: bool = False
             "right_leg": {"start": right_leg_indices[0], "end": right_leg_indices[-1] + 1},
             "waist": {"start": waist_indices[0], "end": waist_indices[-1] + 1},
             "left_arm": {"start": left_arm_indices[0], "end": left_arm_indices[-1] + 1},
-            "left_hand": {"start": left_hand_indices[0], "end": left_hand_indices[-1] + 1},
+            "left_hand": {"start": 29, "end": 30},
             "right_arm": {"start": right_arm_indices[0], "end": right_arm_indices[-1] + 1},
-            "right_hand": {"start": right_hand_indices[0], "end": right_hand_indices[-1] + 1},
+            "right_hand": {"start": 30, "end": 31},
             "left_wrist_pos": {"start": 0, "end": 3, "original_key": "action.eef"},
             "left_wrist_abs_quat": {
                 "start": 3,
@@ -85,6 +87,8 @@ def get_dataset_features(robot_model: RobotModel, add_stereo_camera: bool = Fals
     """
     Get the dataset features for the robot model.
     """
+    body_names = robot_model.supplemental_info.body_actuated_joints
+    hand_names = motor_joint_names("left") + motor_joint_names("right")
     dataset_features = {
         "observation.images.ego_view": {
             "dtype": "video",
@@ -93,9 +97,14 @@ def get_dataset_features(robot_model: RobotModel, add_stereo_camera: bool = Fals
         },
         "observation.state": {
             "dtype": "float64",
-            "shape": (robot_model.num_joints,),
-            "names": robot_model.joint_names,
+            "shape": (41,),
+            "names": body_names + hand_names,
         },
+        "observation.hand_speed": {"dtype": "float64", "shape": (12,), "names": hand_names},
+        "observation.hand_current": {"dtype": "float64", "shape": (12,), "names": hand_names},
+        "observation.hand_state_valid": {"dtype": "float64", "shape": (2,), "names": ["left", "right"]},
+        "action.hand_target": {"dtype": "float64", "shape": (12,), "names": hand_names},
+        "action.hand_target_valid": {"dtype": "float64", "shape": (2,), "names": ["left", "right"]},
         "observation.eef_state": {
             "dtype": "float64",
             "shape": (14,),
@@ -108,8 +117,8 @@ def get_dataset_features(robot_model: RobotModel, add_stereo_camera: bool = Fals
         },
         "action": {
             "dtype": "float64",
-            "shape": (robot_model.num_joints,),
-            "names": robot_model.joint_names,
+            "shape": (31,),
+            "names": body_names + ["left_trigger", "right_trigger"],
         },
         "action.eef": {
             "dtype": "float64",
@@ -154,3 +163,17 @@ def get_dataset_features(robot_model: RobotModel, add_stereo_camera: bool = Fals
         )
 
     return dataset_features
+
+
+def revo2_frame(obs, action):
+    """Common real/sim collector layout, with explicit hardware validity."""
+    return {
+        "observation.state": observation_state(obs),
+        "action": np.concatenate([vector(action["body_q"], 29, "body action"),
+                                  trigger(action["left_hand_trigger"]), trigger(action["right_hand_trigger"])]),
+        "observation.hand_speed": np.concatenate([obs[f"{side}_hand_speed"] for side in ("left", "right")]).astype(np.float64),
+        "observation.hand_current": np.concatenate([obs[f"{side}_hand_current"] for side in ("left", "right")]).astype(np.float64),
+        "observation.hand_state_valid": np.ones(2, dtype=np.float64),
+        "action.hand_target": np.concatenate([obs[f"{side}_hand_target"] for side in ("left", "right")]).astype(np.float64),
+        "action.hand_target_valid": np.array([obs[f"{side}_hand_target_valid"] for side in ("left", "right")], dtype=np.float64),
+    }

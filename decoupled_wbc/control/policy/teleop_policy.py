@@ -57,8 +57,8 @@ class TeleopPolicy(Policy):
 
         self.latest_left_wrist_data = np.eye(4)
         self.latest_right_wrist_data = np.eye(4)
-        self.latest_left_fingers_data = {"position": np.zeros((25, 4, 4))}
-        self.latest_right_fingers_data = {"position": np.zeros((25, 4, 4))}
+        self.latest_left_fingers_data = {"trigger": np.zeros(1)}
+        self.latest_right_fingers_data = {"trigger": np.zeros(1)}
 
     def set_goal(self, goal: dict[str, any]):
         # The current teleop policy doesn't take higher level commands yet.
@@ -130,6 +130,7 @@ class TeleopPolicy(Policy):
         if "ik_data" in action:
             self.retargeting_ik.set_goal(action["ik_data"])
         action["target_upper_body_pose"] = self.retargeting_ik.get_action()
+        action.update(self.retargeting_ik.hand_triggers)
 
         return action
 

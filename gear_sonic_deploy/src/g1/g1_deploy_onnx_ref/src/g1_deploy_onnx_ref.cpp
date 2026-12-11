@@ -133,8 +133,8 @@
 // Control policy
 #include "../include/control_policy.hpp"
 
-// Dex3 hands
-#include "../include/dex3_hands.hpp"
+// Revo2 hands
+#include "../include/revo2_hands.hpp"
 
 // Error monitor
 #include "../include/error_monitor.hpp"
@@ -157,7 +157,7 @@ using namespace unitree_hg::msg::dds_;
  *  - PolicyEngine (TensorRT control policy)
  *  - EncoderEngine (optional TensorRT observation encoder)
  *  - LocalMotionPlannerBase (optional TensorRT locomotion planner)
- *  - Dex3Hands (optional Dex3 hand controller)
+ *  - Revo2Hands (optional Revo2 hand controller)
  *  - StateLogger (ring buffer + CSV persistence)
  *  - OutputInterface(s) (ZMQ / ROS2 state publishers)
  *  - MotionDataReader (pre-loaded reference motions)
@@ -199,8 +199,8 @@ class G1Deploy {
     std::array<double, 20> vr_5point_orientation_buffer_;
     bool has_left_hand_data_ = false;
     bool has_right_hand_data_ = false;
-    std::array<double, 7> left_hand_joint_buffer_;
-    std::array<double, 7> right_hand_joint_buffer_;
+    std::array<double, 1> left_hand_joint_buffer_;
+    std::array<double, 1> right_hand_joint_buffer_;
     bool has_upper_body_data_ = false;
     std::array<double, 17> upper_body_joint_positions_buffer_;
     std::array<double, 17> upper_body_joint_velocities_buffer_;
@@ -281,8 +281,8 @@ class G1Deploy {
     // =========================================================================
     std::unique_ptr<unitree::robot::b2::MotionSwitcherClient> msc_;
     
-    // Dex3 hands manager
-    Dex3Hands dex3_hands_;
+    // Revo2 hands manager
+    Revo2Hands revo2_hands_;
 
     // Motor error monitor (tracks fault state transitions)
     ErrorMonitor error_monitor_;
@@ -300,8 +300,8 @@ class G1Deploy {
     ProgramState program_state_;
     MotorGainScaleConfig motor_gain_scales_;
     std::array<double, G1_NUM_MOTOR> last_action;
-    std::array<double, 7> last_left_hand_action;
-    std::array<double, 7> last_right_hand_action;
+    std::array<double, 1> last_left_hand_action;
+    std::array<double, 1> last_right_hand_action;
     
     // =========================================================================
     // Logging / recording streams
@@ -322,11 +322,6 @@ class G1Deploy {
     // These are keyboard-controlled and are the ONLY source of compliance values
     // =========================================================================
     std::array<double, 3> initial_vr_3point_compliance_ = {0.5, 0.5, 0.0};
-    
-    // Initial max close ratio for Dex3 hands (set from command line)
-    // Default 1.0 allows full closure, use --max-close-ratio to limit
-    // Keyboard controls (J/K) always available for runtime adjustment
-    double initial_max_close_ratio_ = 1.0;
     
     // Track if vr_3point_compliance is observed by the policy
     // If false, adjusting compliance via keyboard has no effect on the policy
@@ -2179,7 +2174,6 @@ class G1Deploy {
       std::string zmq_out_topic = "g1_debug",
       bool enable_motion_recording = false,
       std::array<double, 3> initial_compliance = {0.05, 0.05, 0.0},
-      double initial_max_close_ratio = 1.0,
       MotorGainScaleConfig motor_gain_scales = {})
       : time_(0.0),
         publish_dt_(0.002),
@@ -2198,7 +2192,6 @@ class G1Deploy {
         last_right_hand_action {0.0},
         enable_motion_recording_(enable_motion_recording),
         initial_vr_3point_compliance_(initial_compliance),
-        initial_max_close_ratio_(initial_max_close_ratio),
         //env(ORT_LOGGING_LEVEL_WARNING, "G1Deploy"),
         model_path(model_file_path),
         planner_path(planner_file_path) {
@@ -2217,8 +2210,8 @@ class G1Deploy {
       // Initialize ChannelFactory
       ChannelFactory::Instance()->Init(0, networkInterface);
 
-      // Initialize Dex3 hands (ChannelFactory already initialized above)
-      dex3_hands_.initialize("");
+      // Initialize Revo2 hands (ChannelFactory already initialized above)
+      revo2_hands_.initialize("");
 
       audio_thread_ = std::make_unique<AudioThread>();
 
@@ -2462,6 +2455,10 @@ class G1Deploy {
       robot_config["planner_path"] = planner_path.empty() ? "none" : planner_path;
       robot_config["obs_config_path"] = obs_config_path.empty() ? "none" : obs_config_path;
       robot_config["encoder_file"] = encoder_file_path.empty() ? "none" : encoder_file_path;
+      robot_config["hand_type"] = std::string("revo2");
+      robot_config["hand_schema_version"] = 1;
+      robot_config["hand_state_size"] = 6;
+      robot_config["hand_action_size"] = 1;
       robot_config["control_frequency"] = 1.0 / control_dt_;
       robot_config["planner_frequency"] = 1.0 / planner_dt_;
       robot_config["is_using_encoder"] = is_using_encoder_;
@@ -2549,17 +2546,11 @@ class G1Deploy {
       // These are keyboard-controlled: g/h for left hand, b/v for right hand
       if (input_interface_) {
         input_interface_->SetVR3PointCompliance(initial_vr_3point_compliance_);
-        // Set initial max close ratio for hands (keyboard-controlled: X/C keys)
-        input_interface_->SetMaxCloseRatio(initial_max_close_ratio_);
-        dex3_hands_.SetMaxCloseRatio(initial_max_close_ratio_);
         std::cout << "[INFO] Initial VR 3-point compliance: ["
                   << initial_vr_3point_compliance_[0] << ", "
                   << initial_vr_3point_compliance_[1] << ", "
                   << initial_vr_3point_compliance_[2] << "]" << std::endl;
-        std::cout << "[INFO] Initial hand max close ratio: " << initial_max_close_ratio_ 
-                  << " (1.0 = full closure allowed, 0.2 = limited)" << std::endl;
         std::cout << "[INFO] Keyboard controls: g/h = left hand +/- 0.1, b/v = right hand +/- 0.1 (range: 0.01-0.5)" << std::endl;
-        std::cout << "[INFO] Keyboard controls: x/c = hand max close ratio +/- 0.1 (range: 0.2-1.0)" << std::endl;
         
         // Info message about compliance observation status
         if (!has_vr_3point_compliance_obs_) {
@@ -2689,7 +2680,7 @@ class G1Deploy {
      *
      * Reads the latest MotorCommand from motor_command_buffer_, packs it
      * into a LowCmd_ DDS message with CRC, and publishes via DDS.
-     * Also publishes Dex3 hand commands at the same cadence.
+     * Publishes pending Revo2 hand commands (generated at up to 20 Hz).
      */
     void LowCommandWriter() {
       LowCmd_ dds_low_command;
@@ -2711,8 +2702,8 @@ class G1Deploy {
         lowcmd_publisher_->Write(dds_low_command);
       }
 
-      // Publish Dex3 hand commands at the same publish cadence
-      dex3_hands_.writeOnce();
+      // Publish pending Revo2 commands.
+      if (!operator_state.stop) { revo2_hands_.writeOnce(); }
     }
 
     /// Gracefully stop all threads and send a damping-only command.
@@ -2756,7 +2747,7 @@ class G1Deploy {
      *        default standing angles over `duration_` seconds (linear interpolation).
      *
      * Called at 50 Hz until the ramp completes, at which point the state machine
-     * transitions to WAIT_FOR_CONTROL and the Dex3 hands open.
+     * transitions to WAIT_FOR_CONTROL. Hands wait for PICO trigger input.
      * @return True once LowState data is available; false if not yet ready.
      */
     bool InitControl() {
@@ -2781,12 +2772,8 @@ class G1Deploy {
           motor_command_tmp.q_target.at(i) =
               static_cast<float>(current_pos * (1.0 - ratio) + default_angles[i] * ratio);
         }
-        dex3_hands_.close(true);
-        dex3_hands_.close(false);
       } else {
         program_state_ = ProgramState::WAIT_FOR_CONTROL;
-        dex3_hands_.open(true);
-        dex3_hands_.open(false);
         std::cout << "Init Done" << std::endl;
       }
       motor_command_buffer_.SetData(motor_command_tmp);
@@ -2933,25 +2920,38 @@ class G1Deploy {
       std::array<double, 3> body_torso_ang_vel = float_to_double<3>(imu_torso->gyroscope());
       std::array<double, 3> body_torso_accel = float_to_double<3>(imu_torso->accelerometer());
 
-      // Collect hand states from Dex3 hands
-      std::array<double, 7> left_hand_q = {0.0};
-      std::array<double, 7> left_hand_dq = {0.0};
-      std::array<double, 7> right_hand_q = {0.0};
-      std::array<double, 7> right_hand_dq = {0.0};
+      // Collect hand states from Revo2 hands
+      std::array<double, 6> left_hand_q = {0.0};
+      std::array<double, 6> left_hand_dq = {0.0};
+      std::array<double, 6> right_hand_q = {0.0};
+      std::array<double, 6> right_hand_dq = {0.0};
       
-      auto left_hand_state_ptr = dex3_hands_.getState(true);
-      if (left_hand_state_ptr) {
-        for (int i = 0; i < 7; ++i) {
-          left_hand_q[i] = left_hand_state_ptr->motor_state()[i].q();
-          left_hand_dq[i] = left_hand_state_ptr->motor_state()[i].dq();
+      auto left_hand_state_ptr = revo2_hands_.getState(true);
+      if (left_hand_state_ptr && left_hand_state_ptr->states().size() == 6) {
+        for (int i = 0; i < 6; ++i) {
+          left_hand_q[i] = left_hand_state_ptr->states()[i].q();
+          left_hand_dq[i] = left_hand_state_ptr->states()[i].dq();
         }
       }
       
-      auto right_hand_state_ptr = dex3_hands_.getState(false);
-      if (right_hand_state_ptr) {
-        for (int i = 0; i < 7; ++i) {
-          right_hand_q[i] = right_hand_state_ptr->motor_state()[i].q();
-          right_hand_dq[i] = right_hand_state_ptr->motor_state()[i].dq();
+      auto right_hand_state_ptr = revo2_hands_.getState(false);
+      if (right_hand_state_ptr && right_hand_state_ptr->states().size() == 6) {
+        for (int i = 0; i < 6; ++i) {
+          right_hand_q[i] = right_hand_state_ptr->states()[i].q();
+          right_hand_dq[i] = right_hand_state_ptr->states()[i].dq();
+        }
+      }
+
+      std::array<double, 12> hand_current{}, hand_target{};
+      std::array<double, 2> hand_state_valid{}, hand_target_valid{};
+      for (size_t side = 0; side < 2; ++side) {
+        const auto state = side == 0 ? left_hand_state_ptr : right_hand_state_ptr;
+        const auto command = revo2_hands_.getCommand(side == 0);
+        hand_state_valid[side] = state ? 1.0 : 0.0;
+        hand_target_valid[side] = command ? 1.0 : 0.0;
+        for (size_t i = 0; i < 6; ++i) {
+          if (state) { hand_current[side * 6 + i] = state->states()[i].tau_est(); }
+          if (command) { hand_target[side * 6 + i] = command->cmds()[i].q(); }
         }
       }
 
@@ -2972,6 +2972,10 @@ class G1Deploy {
                                     std::span(right_hand_dq),
                                     std::span(last_left_hand_action),
                                     std::span(last_right_hand_action),
+                                    hand_current,
+                                    hand_target,
+                                    hand_state_valid,
+                                    hand_target_valid,
                                     ros_timestamp);
       }
       return true;
@@ -3825,13 +3829,17 @@ class G1Deploy {
      *    3. GatherObservations — fill the policy observation vector.
      *    4. LogPostState — append encoder token to the latest log entry.
      *    5. CreatePolicyCommand — run TensorRT policy, produce MotorCommand.
-     *    6. Update Dex3 hands (max-close ratio + joint targets).
+     *    6. Update Revo2 hands from PICO trigger values.
      *    7. Publish state to all output interfaces (ZMQ / ROS2).
      *    8. Handle motion recording (streamed + planner).
      *    9. CurrentFrameAdvancement — advance playback cursor, blend planner.
      *    10. Periodic timing log every 50 ticks (~1 s).
      */
     void Control() {
+      if (operator_state.stop || program_state_ != ProgramState::CONTROL) {
+        revo2_hands_.updateTrigger(true, 0.0, false);
+        revo2_hands_.updateTrigger(false, 0.0, false);
+      }
       if (operator_state.stop) { return; }
 
       switch (program_state_) {
@@ -3984,19 +3992,12 @@ class G1Deploy {
           }
           auto motor_command_end_time = std::chrono::steady_clock::now();
 
-          // Update Dex3 hands max close ratio from keyboard-controlled value (X/C keys)
-          dex3_hands_.SetMaxCloseRatio(input_interface_->GetMaxCloseRatio());
-          
-          // set hand poses (use buffered data for consistency)
-          dex3_hands_.setAllJointsCommand(true, left_hand_joint_buffer_);
-          dex3_hands_.setAllJointsCommand(false, right_hand_joint_buffer_);
-          
-          // Update last hand actions for logging (use buffered data)
-          for (int i = 0; i < 7; ++i) {
-            last_left_hand_action[i] = left_hand_joint_buffer_[i];
-            last_right_hand_action[i] = right_hand_joint_buffer_[i];
-          }
-          
+          // Only fresh PICO trigger input drives the hands.
+          revo2_hands_.updateTrigger(true, left_hand_joint_buffer_[0], has_left_hand_data_);
+          revo2_hands_.updateTrigger(false, right_hand_joint_buffer_[0], has_right_hand_data_);
+          last_left_hand_action = left_hand_joint_buffer_;
+          last_right_hand_action = right_hand_joint_buffer_;
+
           auto hand_joint_end_time = std::chrono::steady_clock::now();
 
           // Publish output data (state logger data, robot config, command/motion data) to all output interfaces
@@ -4105,9 +4106,6 @@ class G1Deploy {
                         << vr_3point_compliance_buffer_[2] << "]";
             }
             
-            // Print hand max close ratio (keyboard-controlled via X/C keys)
-            std::cout << " | HandCloseRatio: " << dex3_hands_.GetMaxCloseRatio();
-            
             std::cout << std::endl;
           }
           break;
@@ -4187,9 +4185,6 @@ int main(int argc, char const* argv[]) {
     std::cout << "  --set-compliance <value>: set initial VR 3-point compliance (0.01=rigid, 0.5=compliant; default: [0.5, 0.5, 0.0])" << std::endl;
     std::cout << "                                 Can specify 1 value (both hands) or 3 values (left_wrist,right_wrist,head)" << std::endl;
     std::cout << "                                 Keyboard controls: g/h = left hand +/- 0.1, b/v = right hand +/- 0.1" << std::endl;
-    std::cout << "  --max-close-ratio <value>: set initial hand max close ratio (0.2-1.0; default: 1.0 = full closure)" << std::endl;
-    std::cout << "                             0.2 = limited (80% open), 1.0 = full closure allowed" << std::endl;
-    std::cout << "                             Keyboard controls: x/c = +/- 0.1 (always available)" << std::endl;
     std::cout << "\nExamples:" << std::endl;
     std::cout << "  " << argv[0] << " enp5s0 policy/single_frame/model.onnx reference/bones_072925_test/ --planner-file policy/planner.onnx --obs-config policy/single_frame/observation_config.yaml --disable-crc-check" << std::endl;
     std::cout << "  " << argv[0] << " enp5s0 policy/token/model.onnx reference/bones_072925_test/ --obs-config policy/token/observation_config.yaml --encoder-file policy/token/encoder.onnx" << std::endl;
@@ -4232,7 +4227,6 @@ int main(int argc, char const* argv[]) {
   int zmq_out_port = 5557;
   std::string zmq_out_topic = "g1_debug";
   std::array<double, 3> initial_compliance = {0.5, 0.5, 0.0}; // initial compliance is 0.5 for both hands (keyboard controllable)
-  double initial_max_close_ratio = 1.0; // default allows full closure, use --max-close-ratio to limit
   MotorGainScaleConfig motor_gain_scales;
   for (int i = 4; i < argc; i++) {
     if (std::string(argv[i]) == "--disable-crc-check") {
@@ -4453,26 +4447,6 @@ int main(int argc, char const* argv[]) {
         std::cerr << "Error: --set-compliance requires a value argument" << std::endl;
         exit(1);
       }
-    } else if (std::string(argv[i]) == "--max-close-ratio") {
-      if (i + 1 < argc) {
-        try {
-          initial_max_close_ratio = std::stod(argv[i + 1]);
-          // Validate range [0.2, 1.0]
-          if (initial_max_close_ratio < 0.2 || initial_max_close_ratio > 1.0) {
-            std::cerr << "Error: --max-close-ratio must be between 0.2 and 1.0" << std::endl;
-            exit(1);
-          }
-          std::cout << "[INFO] Initial hand max close ratio set to: " << initial_max_close_ratio 
-                    << " (0.2 = limited, 1.0 = full closure)" << std::endl;
-        } catch (...) {
-          std::cerr << "Error: Invalid max close ratio value: " << argv[i + 1] << std::endl;
-          exit(1);
-        }
-        i++; // Skip the next argument since it's the ratio value
-      } else {
-        std::cerr << "Error: --max-close-ratio requires a value argument" << std::endl;
-        exit(1);
-      }
     }
   }
 
@@ -4505,7 +4479,6 @@ int main(int argc, char const* argv[]) {
     zmq_out_topic,
     enableMotionRecording,
     initial_compliance,
-    initial_max_close_ratio,
     motor_gain_scales
   );
   std::cout << "[DEBUG] G1Deploy object created successfully!" << std::endl;

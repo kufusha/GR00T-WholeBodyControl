@@ -2,8 +2,9 @@ from typing import Dict
 
 import numpy as np
 from unitree_sdk2py.core.channel import ChannelPublisher
-from unitree_sdk2py.idl.default import unitree_hg_msg_dds__HandCmd_
-from unitree_sdk2py.idl.unitree_hg.msg.dds_ import HandCmd_
+from unitree_sdk2py.idl.default import unitree_go_msg_dds__MotorCmd_
+from unitree_sdk2py.idl.unitree_go.msg.dds_ import MotorCmds_
+from decoupled_wbc.control.utils.revo2 import Revo2Trigger, trigger
 from unitree_sdk2py.utils.crc import CRC
 
 
@@ -105,42 +106,38 @@ class BodyCommandSender:
         self.lowcmd_publisher_.Write(self.low_cmd)
 
 
-def make_hand_mode(motor_index: int) -> int:
-    status = 0x01
-    timeout = 0x01
-    mode = motor_index & 0x0F
-    mode |= status << 4  # bits [4..6]
-    mode |= timeout << 7  # bit 7
-    return mode
-
 
 class HandCommandSender:
     def __init__(self, is_left: bool = True):
-        self.is_left = is_left
-        if self.is_left:
-            self.cmd_pub = ChannelPublisher("rt/dex3/left/cmd", HandCmd_)
-        else:
-            self.cmd_pub = ChannelPublisher("rt/dex3/right/cmd", HandCmd_)
-
+        side = "left" if is_left else "right"
+        self.cmd_pub = ChannelPublisher(f"rt/brainco/{side}/cmd", MotorCmds_)
         self.cmd_pub.Init()
-        self.cmd = unitree_hg_msg_dds__HandCmd_()
+        self.sequence = Revo2Trigger()
+        self.target = np.zeros(6)
+        self.target_valid = False
+        self.last_trigger = np.zeros(1)
 
-        self.hand_dof = 7
-
-        self.kp = [1.0] * self.hand_dof
-        self.kd = [0.2] * self.hand_dof
-        self.kp[0] = 2.0
-        self.kd[0] = 0.5
-
-    def send_command(self, cmd: np.ndarray):
-        for i in range(self.hand_dof):
-            # Build the bitfield mode (see your C++ example)
-            mode_val = make_hand_mode(i)
-            self.cmd.motor_cmd[i].mode = mode_val
-            self.cmd.motor_cmd[i].q = cmd[i]
-            self.cmd.motor_cmd[i].dq = 0.0
-            self.cmd.motor_cmd[i].tau = 0.0
-            self.cmd.motor_cmd[i].kp = self.kp[i]
-            self.cmd.motor_cmd[i].kd = self.kd[i]
-
-        self.cmd_pub.Write(self.cmd)
+    def send_command(self, value, available=True):
+        if not available or value is None:
+            self.sequence.reset()
+            self.target_valid = False
+            return
+        try:
+            self.last_trigger = trigger(value)
+            pose = self.sequence.update(self.last_trigger[0])
+        except ValueError:
+            self.sequence.reset()
+            self.target_valid = False
+            return
+        if pose is None:
+            return
+        command = MotorCmds_([unitree_go_msg_dds__MotorCmd_() for _ in range(6)])
+        for motor, position in zip(command.cmds, pose):
+            motor.q = float(position)
+            motor.dq = 1.0
+        if not self.cmd_pub.Write(command):
+            self.sequence.reset()
+            self.target_valid = False
+        else:
+            self.target = pose.copy()
+            self.target_valid = True

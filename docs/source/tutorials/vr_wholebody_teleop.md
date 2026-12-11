@@ -2,6 +2,88 @@
 
 Full whole-body teleoperation using PICO VR headset and controllers. To teleop, use the option  `--input-type zmq_manager` during deployment. The `zmq_manager` input type switches between a **planner mode** (locomotion commands via ZMQ) and a **streamed motion mode** (full-body SMPL poses from PICO).
 
+## Revo2 hands
+
+The PICO left and right triggers control the corresponding Revo2 hands in POSE
+and all planner modes. Start `brainco_hand_service` on the robot with the same
+DDS network interface as the deployment program, then use the existing
+`pico_manager_thread_server.py --manager` / `--input-type zmq_manager` setup below.
+No command FIFO or separate `revo2_keyboard` process is needed.
+
+Release each trigger once after starting control. At 0.06 pressure, the thumb
+moves first; after 0.7 seconds, the other fingers follow the trigger pressure in
+1% steps, at up to 20 Hz. Releasing to 0.03 or less opens the hand immediately.
+The sequence and grasp pose match `revo2_trigger.py` and `revo2_keyboard.cpp`.
+Input older than 0.5 seconds is ignored; release the trigger again after reconnecting.
+
+The existing `left_hand_joints` / `right_hand_joints` wire fields now carry one
+trigger value in `[0, 1]`. DDS uses `rt/brainco/{left,right}/{cmd,state}` with
+`unitree_go::MotorCmds_` / `MotorStates_` (six normalized motor positions).
+State logs contain six motor values per hand; action logs contain one trigger.
+The existing URDF/MJCF paths now contain the supplied Revo2 geometry and inertias,
+with six active and five mimic joints per hand. Mesh provenance is recorded in
+`meshes/revo2/NOTICE` and `LICENSE` beside each model. The G1 adapter transform is
+provisional: the previous palm offset with RPY `(0, pi/2, 0)`; measured adapter
+geometry/inertia was not supplied. Simulation uses approximate position servos
+and does not model electrical current or guarantee real grasp/contact behavior.
+The existing fixed-hand training variants remain fixed. For the active IsaacLab
+model, select `robot.type=g1_revo2` with `use_finger_primitive=true`; the wrapper
+accepts two normalized triggers and drives the twelve motor joints. IsaacLab and
+RoboCasa execution require their respective environments and have not been
+validated on hardware. Replaying triggers starts with both triggers released;
+starting in the middle of a grasp does not restore the sequence timer.
+
+### Real G1 + PICO + Revo2 commands
+
+Run the hand service on the computer connected to the Revo2 USB serial adapters
+and the G1 DDS network. Replace `<robot-nic>` with that computer's robot-facing
+network interface (for example `eth0`).
+
+```bash
+cd /path/to/brainco_hand_service
+sudo ./bin/brainco_hand_server --network_interface <robot-nic>
+```
+
+On the policy workstation, from this repository, run these in separate terminals:
+
+```bash
+cd gear_sonic_deploy
+source scripts/setup_env.sh
+./deploy.sh --input-type zmq_manager <robot-nic>
+```
+
+`setup_env.sh` places the bundled Unitree DDS libraries before ROS2 libraries.
+If startup aborts with `free(): invalid pointer` while creating `G1Deploy`, check
+`ldd target/release/g1_deploy_onnx_ref | grep -E 'libddsc(xx)?[.]so'`.
+Both libraries must resolve to `thirdparty/unitree_sdk2/thirdparty/lib/<arch>`;
+mixing ROS2's `libddsc` with Unitree's `libddscxx` can corrupt DDS topic metadata.
+Source `scripts/setup_env.sh` again after any ROS2 setup scripts, then retry.
+
+If the optional `freq_test` target fails against an older ONNX Runtime header,
+build and run the deployment target directly (from `gear_sonic_deploy`):
+
+```bash
+cmake --build build --target g1_deploy_onnx_ref -j2
+./target/release/g1_deploy_onnx_ref <robot-nic> \
+    policy/release/model_decoder.onnx reference/example/ \
+    --obs-config policy/release/observation_config.yaml \
+    --encoder-file policy/release/model_encoder.onnx \
+    --planner-file planner/target_vel/V2/planner_sonic.onnx \
+    --input-type zmq_manager --output-type zmq --zmq-host localhost
+```
+
+```bash
+source .venv_teleop/bin/activate
+python gear_sonic/scripts/pico_manager_thread_server.py --manager
+```
+
+Use the calibration/start controls below, then release both triggers once to arm
+the hands. Both the policy process and the hand service must use DDS domain 0.
+Do not run the MuJoCo bridge on the real robot's DDS network at the same time.
+For collection, also start the camera server and the exporter described in
+[Data Collection](data_collection.md). The six motor states, SDK speed/current,
+motor targets and trigger inputs are recorded together.
+
 ## SONIC Low Latency
 
 The sequence below shows SONIC Low Latency running in whole-body teleoperation

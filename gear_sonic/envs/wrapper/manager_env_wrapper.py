@@ -215,7 +215,7 @@ class ManagerEnvWrapper:
             self._setup_action_joint_indices()
 
     def _setup_action_joint_indices(self):
-        """Compute joint indices for mapping body (29 DOF) and hand (14 DOF) actions."""
+        """Map body (29 DOF) and Revo2 motor (12 DOF) actions by name."""
         if self._body_joint_indices is not None:
             return
 
@@ -224,115 +224,53 @@ class ManagerEnvWrapper:
         self._hand_joint_indices = get_hand_joint_indices(robot)
 
     def _setup_finger_primitives(self):
-        """Setup finger primitive action mapping from config.
-
-        Finger primitives allow the policy to output 2 actions (left/right gripper)
-        instead of 14 individual finger joint actions. Each primitive action
-        interpolates between open (pos_0) and closed (pos_1) positions.
-        """
-        primitive_cfg = self.config.get("finger_primitive", {})
-        primitive_action_map = primitive_cfg.get("primitive_action_map", {})
-
-        if not primitive_action_map:
-            logger.info("Warning: use_finger_primitive=True but no primitive_action_map defined")
-            self._use_finger_primitive = False
-            return
-
-        robot = self.env.scene["robot"]
-        joint_names = robot.joint_names
-
-        self._finger_primitive_map = []
-        for action_name in sorted(primitive_action_map.keys()):
-            prim_cfg = primitive_action_map[action_name]
-            dof_names = list(prim_cfg.get("dof_names", []))
-            pos_0 = torch.tensor(prim_cfg.get("pos_0", []), device=self.device, dtype=torch.float32)
-            pos_1 = torch.tensor(prim_cfg.get("pos_1", []), device=self.device, dtype=torch.float32)
-
-            # Find indices in the hand joints
-            dof_idx = []
-            for dof_name in dof_names:
-                if dof_name in joint_names:
-                    dof_idx.append(joint_names.index(dof_name))
-                else:
-                    logger.info(f"Warning: DOF {dof_name} not found in robot joints")
-            # Support both "mode" (new) and "discrete" (legacy) config keys
-            mode = prim_cfg.get("mode", None)
-            if mode is None:
-                # Legacy support: discrete=True → mode="discrete", discrete=False → mode="linear"
-                mode = "discrete" if prim_cfg.get("discrete", False) else "linear"
-
-            self._finger_primitive_map.append(
-                {
-                    "action_name": action_name,
-                    "dof_names": dof_names,
-                    "dof_idx": dof_idx,
-                    "pos_0": pos_0,
-                    "pos_1": pos_1,
-                    "mode": mode,
-                }
-            )
-            logger.info(f"Finger primitive '{action_name}': {len(dof_names)} DOFs, mode={mode}")
-
-        self._num_finger_primitives = len(self._finger_primitive_map)
-        logger.info(f"Initialized {self._num_finger_primitives} finger primitives")
+        """Revo2 accepts two normalized trigger actions, with per-env sequencing."""
+        from gear_sonic.utils.revo2 import JOINT_MAX, GRASP_POSE, THUMB_POSE
+        self._finger_primitive_map = ["left", "right"]
+        self._num_finger_primitives = 2
+        self._revo2_max = torch.as_tensor(JOINT_MAX, device=self.device, dtype=torch.float32)
+        self._revo2_thumb = torch.as_tensor(THUMB_POSE, device=self.device, dtype=torch.float32)
+        self._revo2_grasp = torch.as_tensor(GRASP_POSE, device=self.device, dtype=torch.float32)
+        self._revo2_sequence = None
+        self._revo2_clock = 0.
 
     def _convert_primitive_to_finger_actions(self, primitive_actions: torch.Tensor) -> torch.Tensor:
-        """Convert primitive actions (num_envs, num_primitives) to finger joint targets (num_envs, 14).
-
-        Follows groot_backup implementation:
-        - "linear" mode: maps [-1, 1] → [0, 1] via (x + 1) / 2, then lerps between pos_0 and pos_1
-        - "discrete" mode: action >= 0 → pos_1 (closed), action < 0 → pos_0 (open)
-
-        Args:
-            primitive_actions: Tensor of shape (num_envs, num_primitives), values in [-1, 1]
-
-        Returns:
-            Tensor of shape (num_envs, num_finger_joints) with joint position targets
-        """
-        num_envs = primitive_actions.shape[0]
-        num_finger_joints = (
-            len(self._hand_joint_indices) if self._hand_joint_indices is not None else 14
-        )
-        finger_targets = torch.zeros(
-            num_envs, num_finger_joints, device=self.device, dtype=primitive_actions.dtype
-        )
-
-        for i, prim_cfg in enumerate(self._finger_primitive_map):
-            action = primitive_actions[:, i]  # (num_envs,), values in [-1, 1]
-            p0 = prim_cfg["pos_0"]
-            p1 = prim_cfg["pos_1"]
-            dof_idx = prim_cfg["dof_idx"]
-            mode = prim_cfg.get("mode", "linear")
-            if mode == "linear":
-                # Clamp to [-1, 1] then map to [0, 1]
-                action_clamped = action.clamp(min=-1.0, max=1.0)
-                t = (action_clamped + 1.0) / 2.0  # (num_envs,)
-                joint_targets = torch.lerp(p0.unsqueeze(0), p1.unsqueeze(0), t.unsqueeze(1))
-            elif mode == "discrete":
-                # action >= 0 → closed (pos_1), action < 0 → open (pos_0)
-                joint_targets = torch.where(
-                    action.unsqueeze(1) >= 0, p1.unsqueeze(0), p0.unsqueeze(0)
-                )
-            else:
-                raise ValueError(f"Invalid finger primitive mode: {mode}")
-
-            # Map to the correct indices in finger_targets
-            # dof_idx are absolute joint indices, need to convert to relative hand indices
-            for j, abs_idx in enumerate(dof_idx):
-                if self._hand_joint_indices is not None:
-                    # Convert tensor to list if needed for .index() lookup
-                    hand_indices_list = (
-                        self._hand_joint_indices.tolist()
-                        if isinstance(self._hand_joint_indices, torch.Tensor)
-                        else self._hand_joint_indices
-                    )
-                    rel_idx = hand_indices_list.index(abs_idx)
-                    finger_targets[:, rel_idx] = joint_targets[:, j]
-                else:
-                    # Fallback: assume hand joints are at the end
-                    finger_targets[:, abs_idx - 29] = joint_targets[:, j]
-
-        return finger_targets
+        """Apply the same 0.06/0.03 thresholds, 0.7 s wait and 20 Hz limit as hardware."""
+        if primitive_actions.ndim != 2 or primitive_actions.shape[1] != 2:
+            raise ValueError("Revo2 training needs two trigger actions in [0, 1]")
+        n = primitive_actions.shape[0]
+        if self._revo2_sequence is None or self._revo2_sequence[0].shape[0] != n:
+            z = torch.zeros((n, 2), device=self.device)
+            self._revo2_sequence = [z.bool(), z.bool(), z.clone(), z.clone(), z.long() - 1,
+                                    torch.zeros((n, 2, 6), device=self.device)]
+        armed, active, started, sent, last, targets = self._revo2_sequence
+        reset = self.env.episode_length_buf == 0
+        armed[reset] = False
+        active[reset] = False
+        targets[reset] = 0.
+        last[reset] = -1
+        now = self._revo2_clock
+        self._revo2_clock += float(self.env.step_dt)
+        v = primitive_actions
+        valid = torch.isfinite(v) & (v >= 0) & (v <= 1)
+        release = valid & (v <= .03)
+        opening = active & release
+        targets[opening] = 0.
+        active[opening] = False
+        last[opening] = -1
+        prepare = valid & armed & ~active & (v >= .06)
+        targets[prepare] = self._revo2_thumb
+        active[prepare] = True
+        started[prepare] = now
+        last[prepare] = 0
+        armed |= release
+        level = torch.round(torch.clamp((v - .06) / .94, min=0.) * 100)
+        update = valid & active & (now - started >= .7) & (now - sent >= .05) & (level != last)
+        closed = self._revo2_thumb + (level / 100).unsqueeze(-1) * (self._revo2_grasp - self._revo2_thumb)
+        targets[update] = closed[update]
+        last[update] = level[update].long()
+        sent[update] = now
+        return (targets * self._revo2_max).reshape(n, 12)
 
     def _prepare_obs_for_action_transform_module(self, obs_dict):
         """Use policy_atm observations for ATM if DOF mismatch exists, else use policy."""
@@ -682,8 +620,7 @@ class ManagerEnvWrapper:
                         "Ensure processed_robot_motions.pkl contains 'hand_action_left' and 'hand_action_right' arrays."  # noqa: E501
                     )
 
-                # Use motion data directly: -1.0 = open, +1.0 = closed
-                # Threshold at 0 in _convert_primitive_to_finger_actions
+                # Motion files store normalized Revo2 triggers: 0=open, 1=full press.
                 hand_actions_raw = torch.stack([left_action, right_action], dim=-1)
 
             # Convert primitive actions to finger joint targets if enabled
@@ -693,6 +630,8 @@ class ManagerEnvWrapper:
                 hand_actions = self._convert_primitive_to_finger_actions(hand_actions_raw)
             else:
                 self.env._finger_primitive_actions_raw = None  # noqa: SLF001
+                if hand_actions_raw.shape[-1]:
+                    raise ValueError("Revo2 hand control requires use_finger_primitive=True and two normalized triggers")
                 hand_actions = hand_actions_raw
 
             if action_mode == "direct_latent":
@@ -1913,12 +1852,12 @@ class ManagerEnvWrapper:
             self._replay_motion_ids, self._replay_time_steps
         )
 
-        # Handle DOF mismatch between motion library (e.g., 29 DOF) and robot (e.g., 43 DOF)
+        # Map the 29-DOF body motion into the active Revo2 model by joint name.
         robot_num_joints = self.motion_command.robot.num_joints
         motion_lib_num_dof = motion_lib_joint_pos.shape[-1]
 
         if robot_num_joints > motion_lib_num_dof and self._body_joint_indices is not None:
-            # Robot has more DOFs than motion lib (e.g., 43 DOF robot with 29 DOF motion data)
+            # Revo2 adds active motors and passive mimic joints to body motions.
             # Use body joint indices for proper mapping
             num_envs = motion_lib_joint_pos.shape[0]
 
@@ -1939,9 +1878,18 @@ class ManagerEnvWrapper:
                 self._replay_motion_ids, self._replay_time_steps
             )
             if hand_dof_pos is not None:
-                # Hand DOFs are the last N joints (in Isaac order, not G1_HAND_JOINTS order)
-                num_hand_dof = hand_dof_pos.shape[-1]
-                joint_pos[:, -num_hand_dof:] = hand_dof_pos
+                # Revo2 motion hand values use the explicit DDS motor order.
+                hand_indices = get_hand_joint_indices(self.env.scene["robot"])
+                if hand_dof_pos.shape[-1] != len(hand_indices):
+                    raise ValueError("Replay hand data does not match the Revo2 motor layout")
+                joint_pos[:, hand_indices] = hand_dof_pos
+                names = self.env.scene["robot"].joint_names
+                for side in ("left", "right"):
+                    for finger, multiplier in (("thumb", 1.0945), ("index", 1.131),
+                                               ("middle", 1.267), ("ring", 1.252), ("pinky", 1.271)):
+                        driver = names.index(f"{side}_hand_{finger}_proximal_joint")
+                        dependent = names.index(f"{side}_hand_{finger}_distal_joint")
+                        joint_pos[:, dependent] = joint_pos[:, driver] * multiplier
         else:
             joint_pos = motion_lib_joint_pos
             joint_vel = motion_lib_joint_vel

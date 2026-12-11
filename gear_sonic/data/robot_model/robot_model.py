@@ -7,6 +7,8 @@ a full configuration and an actuated-joint subset.
 
 from typing import List, Optional, Set, Union
 
+import xml.etree.ElementTree as ET
+
 import numpy as np
 import pinocchio as pin
 
@@ -40,6 +42,15 @@ class RobotModel:
             j_id = self.pinocchio_wrapper.model.getJointId(name)
             jmodel = self.pinocchio_wrapper.model.joints[j_id]
             self.joint_to_dof_index[name] = jmodel.idx_q
+
+        self._mimic_joints = []
+        for joint in ET.parse(urdf_path).getroot().findall("joint"):
+            mimic = joint.find("mimic")
+            if mimic is not None and joint.get("name") in self.joint_to_dof_index:
+                self._mimic_joints.append((
+                    self.dof_index(joint.get("name")), self.dof_index(mimic.get("joint")),
+                    float(mimic.get("multiplier", "1")), float(mimic.get("offset", "0")),
+                ))
 
         # Store joint limits only for actual joints (excluding floating base)
         # if set floating base is true and the robot can move in the world
@@ -411,6 +422,9 @@ class RobotModel:
                 q[self.get_hand_actuated_joint_indices("left")] = left_hand_actuated_joint_values
             if right_hand_actuated_joint_values is not None:
                 q[self.get_hand_actuated_joint_indices("right")] = right_hand_actuated_joint_values
+
+        for dependent, driver, multiplier, offset in self._mimic_joints:
+            q[dependent] = multiplier * q[driver] + offset
 
         return q
 

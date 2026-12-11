@@ -162,7 +162,7 @@ class PolicyAtmCfg(ObsGroup):
     """Observations for action_transform_module (ATM).
 
     This observation group provides body-only observations (29 DOF) for use with
-    pre-trained action_transform_module. When using a 43 DOF robot (29 body + 14 hand),
+    pre-trained action_transform_module. With the active Revo2 robot model,
     this group extracts only the body joint observations matching ATM's expected input.
 
     NOTE: Order must match the observations the pretrained ATM was trained with.

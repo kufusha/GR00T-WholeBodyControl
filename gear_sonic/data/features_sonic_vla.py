@@ -5,15 +5,19 @@ Provides feature/modality config dicts and a convenience function to
 instantiate the G1 RobotModel needed for FK and joint configuration
 assembly during data collection.
 
-Joint names, counts, and group indices are derived at runtime from the
-``RobotModel`` (via its ``supplemental_info``).
+Body names are derived from RobotModel; stored vectors use SDK order and keep
+normalized motor states separate from the larger kinematic model.
 """
 
 from __future__ import annotations
 
 from typing import Literal
 
+import numpy as np
+from scipy.spatial.transform import Rotation as R
+
 from gear_sonic.data.robot_model import RobotModel
+from gear_sonic.utils.revo2 import (STATE_SLICES, motor_joint_names, observation_state, action_state, configuration_from_state, trigger, vector)
 
 EGO_VIEW_HEIGHT: int = 480
 EGO_VIEW_WIDTH: int = 640
@@ -22,24 +26,9 @@ WRIST_VIEW_WIDTH: int = 640
 FPS: int = 50
 
 
-_JOINT_GROUPS_FOR_STATE: list[str] = [
-    "left_leg",
-    "right_leg",
-    "waist",
-    "left_arm",
-    "left_hand",
-    "right_arm",
-    "right_hand",
-]
-
-
 def _get_joint_group_slices(robot_model: RobotModel) -> dict[str, dict[str, int]]:
-    """Derive ``{group_name: {"start": ..., "end": ...}}`` from the robot model."""
-    slices: dict[str, dict[str, int]] = {}
-    for group in _JOINT_GROUPS_FOR_STATE:
-        indices = sorted(robot_model.get_joint_group_indices(group))
-        slices[group] = {"start": indices[0], "end": indices[-1] + 1}
-    return slices
+    return {name: {"start": start, "end": end}
+            for name, (start, end) in STATE_SLICES.items()}
 
 
 def get_modality_config_sonic_vla(robot_model: RobotModel) -> dict:
@@ -133,12 +122,12 @@ def get_modality_config_sonic_vla(robot_model: RobotModel) -> dict:
             },
             "left_hand_joints": {
                 "start": 0,
-                "end": 7,
+                "end": 1,
                 "original_key": "teleop.left_hand_joints",
             },
             "right_hand_joints": {
                 "start": 0,
-                "end": 7,
+                "end": 1,
                 "original_key": "teleop.right_hand_joints",
             },
             "left_wrist_joints": {
@@ -207,8 +196,9 @@ def get_features_sonic_vla(robot_model: RobotModel) -> dict:
 
     The returned dict populates the "features" key of meta/info.json.
     """
-    joint_names = robot_model.joint_names
-    num_joints = robot_model.num_joints
+    body_names = robot_model.supplemental_info.body_actuated_joints
+    joint_names = body_names + motor_joint_names("left") + motor_joint_names("right")
+    num_joints = 41
 
     return {
         "observation.images.ego_view": {
@@ -221,6 +211,11 @@ def get_features_sonic_vla(robot_model: RobotModel) -> dict:
             "shape": (num_joints,),
             "names": joint_names,
         },
+        "observation.hand_speed": {"dtype": "float64", "shape": (12,), "names": joint_names[29:]},
+        "observation.hand_current": {"dtype": "float64", "shape": (12,), "names": joint_names[29:]},
+        "observation.hand_state_valid": {"dtype": "float64", "shape": (2,), "names": ["left", "right"]},
+        "action.hand_target": {"dtype": "float64", "shape": (12,), "names": joint_names[29:]},
+        "action.hand_target_valid": {"dtype": "float64", "shape": (2,), "names": ["left", "right"]},
         "observation.eef_state": {
             "dtype": "float64",
             "shape": (14,),
@@ -233,8 +228,8 @@ def get_features_sonic_vla(robot_model: RobotModel) -> dict:
         },
         "action.wbc": {
             "dtype": "float64",
-            "shape": (num_joints,),
-            "names": joint_names,
+            "shape": (31,),
+            "names": body_names + ["left_trigger", "right_trigger"],
         },
         "observation.root_orientation": {
             "dtype": "float64",
@@ -295,12 +290,12 @@ def get_features_sonic_vla(robot_model: RobotModel) -> dict:
         },
         "teleop.left_hand_joints": {
             "dtype": "float32",
-            "shape": (7,),
+            "shape": (1,),
             "names": "left_hand_joints",
         },
         "teleop.right_hand_joints": {
             "dtype": "float32",
-            "shape": (7,),
+            "shape": (1,),
             "names": "right_hand_joints",
         },
         "teleop.smpl_frame_index": {
@@ -401,10 +396,34 @@ def get_g1_robot_model(
     ] = "lower_and_upper_body",
     high_elbow_pose: bool = False,
 ):
-    """Instantiate the G1 + ThreeFinger RobotModel for Sonic VLA."""
+    """Instantiate the G1 + Revo2 RobotModel for Sonic VLA."""
     from gear_sonic.data.robot_model.instantiation.g1 import instantiate_g1_robot_model
 
     return instantiate_g1_robot_model(
         waist_location=waist_location,
         high_elbow_pose=high_elbow_pose,
     )
+
+
+def build_proprioception_frame(robot_model: RobotModel, proprio: dict) -> dict:
+    """Build the measured Revo2/body features used by the collector."""
+    state = observation_state(proprio)
+    action = action_state(proprio)
+    robot_model.cache_forward_kinematics(configuration_from_state(robot_model, state))
+    wrists = []
+    for side in ("left", "right"):
+        placement = robot_model.frame_placement(robot_model.supplemental_info.hand_frame_names[side])
+        wrists.append(np.concatenate([placement.translation[:3], R.from_matrix(placement.rotation).as_quat(scalar_first=True)]))
+    frame = {
+        "observation.state": state,
+        "observation.eef_state": np.concatenate(wrists),
+        "action.wbc": action,
+        "observation.hand_speed": np.concatenate([vector(proprio[f"{side}_hand_dq"], 6, f"{side}_hand_dq") for side in ("left", "right")]),
+        "observation.hand_current": vector(proprio["hand_current"], 12, "hand_current"),
+        "observation.hand_state_valid": np.ones(2, dtype=np.float64),
+        "action.hand_target": vector(proprio["hand_target"], 12, "hand_target", True),
+        "action.hand_target_valid": vector(proprio["hand_target_valid"], 2, "hand_target_valid", True),
+    }
+    for side in ("left", "right"):
+        frame[f"teleop.{side}_hand_joints"] = trigger(proprio[f"last_{side}_hand_action"]).astype(np.float32)
+    return frame

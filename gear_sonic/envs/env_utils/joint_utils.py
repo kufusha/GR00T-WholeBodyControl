@@ -5,6 +5,7 @@ between motion library data and robot joints.
 """
 
 import torch
+from gear_sonic.utils.revo2 import motor_joint_names
 
 # G1 body joint names in IsaacLab order (29 DOF)
 G1_ISAACLab_ORDER = [
@@ -39,23 +40,8 @@ G1_ISAACLab_ORDER = [
     "right_wrist_yaw_joint",
 ]
 
-# G1 hand joint names (14 DOF) - order from g1_43dof.yaml
-G1_HAND_JOINTS = [
-    "left_hand_index_0_joint",
-    "left_hand_index_1_joint",
-    "left_hand_middle_0_joint",
-    "left_hand_middle_1_joint",
-    "left_hand_thumb_0_joint",
-    "left_hand_thumb_1_joint",
-    "left_hand_thumb_2_joint",
-    "right_hand_index_0_joint",
-    "right_hand_index_1_joint",
-    "right_hand_middle_0_joint",
-    "right_hand_middle_1_joint",
-    "right_hand_thumb_0_joint",
-    "right_hand_thumb_1_joint",
-    "right_hand_thumb_2_joint",
-]
+# Revo2 active motor joints in DDS order (passive mimics are excluded).
+G1_HAND_JOINTS = motor_joint_names("left") + motor_joint_names("right")
 
 # Caches for joint indices
 _body_joint_indices_cache = {}
@@ -81,5 +67,5 @@ def get_body_joint_indices(asset) -> torch.Tensor:
 
 
 def get_hand_joint_indices(asset) -> torch.Tensor:
-    """Get indices of hand joints (14 DOF) using G1_HAND_JOINTS."""
+    """Get indices of hand joints (12 DOF) using G1_HAND_JOINTS."""
     return _get_joint_indices_by_names(asset, G1_HAND_JOINTS, _hand_joint_indices_cache)

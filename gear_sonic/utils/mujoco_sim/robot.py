@@ -18,7 +18,7 @@ class Robot:
         self.WeakMotorJointIndex = config["WeakMotorJointIndex"]
         self.NUM_MOTORS = config["NUM_MOTORS"]
         self.NUM_JOINTS = config["NUM_JOINTS"]
-        self.NUM_HAND_MOTORS = config.get("NUM_HAND_MOTORS", 0)  # only 43dof has hand
+        self.NUM_HAND_MOTORS = config.get("NUM_HAND_MOTORS", 0)  # Six per Revo2 hand.
         self.NUM_HAND_JOINTS = config.get("NUM_HAND_JOINTS", 0)
         self.DEFAULT_DOF_ANGLES = config["DEFAULT_DOF_ANGLES"]
         self.DEFAULT_MOTOR_ANGLES = config["DEFAULT_MOTOR_ANGLES"]

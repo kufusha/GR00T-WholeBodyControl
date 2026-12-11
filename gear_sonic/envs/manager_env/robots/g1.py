@@ -369,3 +369,35 @@ for a in G1_CYLINDER_MODEL_12_DEX_CFG.actuators.values():
     for n in names:
         if n in e and n in s and s[n]:
             G1_MODEL_12_ACTION_SCALE[n] = 0.25 * e[n] / s[n]
+
+# Active Revo2 variant. Keep the existing 29-DOF body-policy configuration above
+# available; this variant additionally imports 12 motors and 10 passive mimics.
+G1_REVO2_CFG = G1_CYLINDER_MODEL_12_DEX_CFG.copy()
+G1_REVO2_CFG.spawn.asset_path = (
+    "gear_sonic/data/robot_model/model_data/g1/g1_29dof_with_hand.urdf"
+)
+G1_REVO2_CFG.init_state.joint_pos[".*_hand_.*"] = 0.0
+G1_REVO2_CFG.actuators["revo2"] = ImplicitActuatorCfg(
+    joint_names_expr=[".*_hand_.*_proximal_joint", ".*_hand_thumb_metacarpal_joint"],
+    effort_limit_sim={
+        ".*_hand_thumb_proximal_joint": 1.1,
+        ".*_hand_thumb_metacarpal_joint": 0.5,
+        ".*_hand_(index|middle|ring|pinky)_proximal_joint": 2.0,
+    },
+    velocity_limit_sim={
+        ".*_hand_thumb_proximal_joint": 2.5303,
+        ".*_hand_thumb_metacarpal_joint": 2.6175,
+        ".*_hand_(index|middle|ring|pinky)_proximal_joint": 2.2685,
+    },
+    stiffness=15.0,
+    damping=0.5,
+    armature=0.001,
+)
+G1_REVO2_CFG.actuators["revo2_passive"] = ImplicitActuatorCfg(
+    joint_names_expr=[".*_hand_.*_distal_joint"],
+    stiffness=0.0,
+    damping=0.0,
+    armature=0.001,
+)
+# The trigger adapter already returns absolute motor angles in radians.
+G1_REVO2_ACTION_SCALE = {**G1_MODEL_12_ACTION_SCALE, ".*_hand_.*": 1.0}

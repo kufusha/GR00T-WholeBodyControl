@@ -3,6 +3,7 @@ from typing import Any, Dict, SupportsFloat, Tuple
 import gymnasium as gym
 from gymnasium import spaces
 import numpy as np
+from decoupled_wbc.control.utils.revo2 import JOINT_MAX, trigger
 
 from decoupled_wbc.control.main.constants import DEFAULT_BASE_HEIGHT, DEFAULT_NAV_CMD
 from decoupled_wbc.control.main.teleop.configs.configs import SyncSimDataCollectionConfig
@@ -36,7 +37,7 @@ class WholeBodyControlWrapper(gym.Wrapper):
         action_dict = concat_action(self.robot_model, action)
 
         wbc_goal = {}
-        for key in ["navigate_cmd", "base_height_command", "target_upper_body_pose"]:
+        for key in ["navigate_cmd", "base_height_command", "target_upper_body_pose", "left_hand_trigger", "right_hand_trigger"]:
             if key in action_dict:
                 wbc_goal[key] = action_dict[key]
 
@@ -87,15 +88,15 @@ class WholeBodyControlWrapper(gym.Wrapper):
                 low=-np.inf, high=np.inf, shape=(1,), dtype=np.float32
             ),
             "action.left_hand": spaces.Box(
-                low=-np.inf,
-                high=np.inf,
-                shape=(self._get_joint_group_size("left_hand"),),
+                low=0.0,
+                high=1.0,
+                shape=(1,),
                 dtype=np.float32,
             ),
             "action.right_hand": spaces.Box(
-                low=-np.inf,
-                high=np.inf,
-                shape=(self._get_joint_group_size("right_hand"),),
+                low=0.0,
+                high=1.0,
+                shape=(1,),
                 dtype=np.float32,
             ),
             "action.left_arm": spaces.Box(
@@ -139,6 +140,12 @@ def concat_action(robot_model: RobotModel, goal: Dict[str, Any]) -> Dict[str, An
         processed_goal.pop("base_height_command", DEFAULT_BASE_HEIGHT)
     )
 
+    for side in ("left", "right"):
+        if f"{side}_hand" in processed_goal:
+            value = np.asarray(processed_goal.pop(f"{side}_hand"))
+            if value.shape[-1] != 1 or not np.isfinite(value).all() or (value < 0).any() or (value > 1).any():
+                raise ValueError("Revo2 hand actions must be one trigger in [0, 1]")
+            action_dict[f"{side}_hand_trigger"] = value
     for joint_group, value in processed_goal.items():
         indices = robot_model.get_joint_group_indices(joint_group)
         action[..., indices] = value
@@ -161,8 +168,8 @@ def prepare_observation_for_eval(robot_model: RobotModel, obs: dict) -> dict:
     waist_q = whole_q[..., robot_model.get_joint_group_indices("waist")]
     left_leg_q = whole_q[..., robot_model.get_joint_group_indices("left_leg")]
     right_leg_q = whole_q[..., robot_model.get_joint_group_indices("right_leg")]
-    left_hand_q = whole_q[..., robot_model.get_joint_group_indices("left_hand")]
-    right_hand_q = whole_q[..., robot_model.get_joint_group_indices("right_hand")]
+    left_hand_q = whole_q[..., robot_model.get_hand_actuated_joint_indices("left")] / JOINT_MAX
+    right_hand_q = whole_q[..., robot_model.get_hand_actuated_joint_indices("right")] / JOINT_MAX
 
     obs["state.left_arm"] = left_arm_q
     obs["state.right_arm"] = right_arm_q
@@ -205,13 +212,13 @@ def prepare_gym_space_for_eval(
         shape=(len(robot_model.get_joint_group_indices("right_leg")),),
     )
     left_hand_space = spaces.Box(
-        low=-np.inf,
-        high=np.inf,
+        low=0.0,
+        high=1.0,
         shape=(len(robot_model.get_joint_group_indices("left_hand")),),
     )
     right_hand_space = spaces.Box(
-        low=-np.inf,
-        high=np.inf,
+        low=0.0,
+        high=1.0,
         shape=(len(robot_model.get_joint_group_indices("right_hand")),),
     )
 

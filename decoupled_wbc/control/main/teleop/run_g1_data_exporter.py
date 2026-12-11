@@ -18,7 +18,7 @@ from decoupled_wbc.control.utils.telemetry import Telemetry
 from decoupled_wbc.control.utils.text_to_speech import TextToSpeech
 from decoupled_wbc.data.constants import BUCKET_BASE_PATH
 from decoupled_wbc.data.exporter import DataCollectionInfo, Gr00tDataExporter
-from decoupled_wbc.data.utils import get_dataset_features, get_modality_config
+from decoupled_wbc.data.utils import get_dataset_features, get_modality_config, revo2_frame
 
 
 class TimeDeltaException(Exception):
@@ -164,10 +164,14 @@ class Gr00tDataCollector:
             if (self.timing_threshold_monitor.failure_count + 1) % 100 == 0:
                 self._print_and_say("Image state delta too high, please discard data")
 
+            try:
+                revo_frame = revo2_frame(self.latest_proprio_msg, self.latest_proprio_msg["revo2_action"])
+            except (KeyError, ValueError) as error:
+                self._print_and_say(f"Skipping invalid Revo2 frame: {error}", say=False)
+                return False
             frame_data = {
-                "observation.state": self.latest_proprio_msg["q"],
+                **revo_frame,
                 "observation.eef_state": self.latest_proprio_msg["wrist_pose"],
-                "action": self.latest_proprio_msg["action"],
                 "action.eef": self.latest_proprio_msg["action.eef"],
                 "observation.img_state_delta": (
                     np.array(

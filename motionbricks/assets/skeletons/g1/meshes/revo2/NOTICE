@@ -1,0 +1,6 @@
+Revo2 geometry and inertias: BrainCoTech/revo2_description (Apache-2.0).
+Source: /home/yuka/inspire/grasp_ws/src/revo2_description, supplied by user.
+Integration modifies names and G1 mounting transforms; MJCF is converted from URDF.
+Mount: existing G1 palm offset, rotation RPY (0, pi/2, 0), +Z fingers to +X wrist.
+Adapter mass and measured mounting transform are not supplied.
+Motor endpoint/radian conversion follows revo2_inspire_driver/mapping.py.

@@ -53,6 +53,8 @@
 #include <thread>
 #include <functional>
 #include <vector>
+#include <optional>
+#include <array>
 #include <algorithm>
 
 #include <zmq.hpp>
@@ -435,5 +437,24 @@ class ZMQPackedMessageSubscriber {
     std::function<void(const std::string&, const DecodedHeader&, const std::vector<BufferView>&)> on_decoded_;
 };
 
-#endif // ZMQ_PACKED_MESSAGE_SUBSCRIBER_HPP
+// PICO hand fields contain one normalized trigger, as [1] or [1, 1].
+inline std::optional<std::array<double, 1>> decode_hand_trigger(
+    const ZMQPackedMessageSubscriber::FieldInfo& field,
+    const void* data, size_t size, bool needs_swap) {
+  if (field.shape != std::vector<size_t>{1} &&
+      field.shape != std::vector<size_t>{1, 1}) { return std::nullopt; }
+  double value;
+  if (field.dtype == "f32" && size == sizeof(float)) {
+    float raw;
+    std::memcpy(&raw, data, sizeof(raw));
+    value = needs_swap ? byte_swap(raw) : raw;
+  } else if (field.dtype == "f64" && size == sizeof(double)) {
+    std::memcpy(&value, data, sizeof(value));
+    if (needs_swap) { value = byte_swap(value); }
+  } else {
+    return std::nullopt;
+  }
+  return std::array<double, 1>{value};
+}
 
+#endif // ZMQ_PACKED_MESSAGE_SUBSCRIBER_HPP

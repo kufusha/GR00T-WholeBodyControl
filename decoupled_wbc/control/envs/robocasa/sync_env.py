@@ -4,6 +4,7 @@ from typing import Any, Dict, Tuple
 import gymnasium as gym
 from gymnasium.envs.registration import register
 import numpy as np
+from decoupled_wbc.control.utils.revo2 import JOINT_MAX, Revo2Trigger, trigger
 from robocasa.environments.locomanipulation import REGISTERED_LOCOMANIPULATION_ENVS
 from robocasa.models.robots import GR00T_LOCOMANIP_ENVS_ROBOTS
 from robosuite.environments.robot_env import RobotEnv
@@ -133,6 +134,9 @@ class SyncEnv(gym.Env):
 
     def reset(self, seed=None, options=None) -> Tuple[Dict[str, any], Dict[str, any]]:
         self.init_cache()
+        self.hand_sequences = {side: Revo2Trigger() for side in ("left", "right")}
+        self.hand_targets = {side: np.zeros(6) for side in ("left", "right")}
+        self.hand_target_valid = {side: False for side in ("left", "right")}
         obs, info = self.env.reset(seed=seed, options=options)
         self.cache["obs"] = obs
         self.cache["reward"] = 0
@@ -182,6 +186,15 @@ class SyncEnv(gym.Env):
             "wrist_pose": np.concatenate([eef_obs["left_wrist_pose"], eef_obs["right_wrist_pose"]]),
         }
 
+        obs["body_q"] = raw_obs["body_q"]
+        for side in ("left", "right"):
+            obs[f"{side}_hand_q"] = np.clip(raw_obs[f"{side}_hand_q"] / JOINT_MAX, 0., 1.)
+            obs[f"{side}_hand_speed"] = raw_obs[f"{side}_hand_dq"] / JOINT_MAX
+            obs[f"{side}_hand_current"] = np.zeros(6)  # No electrical current model.
+            obs[f"{side}_hand_state_valid"] = True
+            obs[f"{side}_hand_target"] = self.hand_targets[side].copy()
+            obs[f"{side}_hand_target_valid"] = self.hand_target_valid[side]
+
         # Add state keys for model input
         obs = prepare_observation_for_eval(self.robot_model, obs)
 
@@ -220,12 +233,7 @@ class SyncEnv(gym.Env):
         body_q = self.robot_model.get_body_actuated_joints(q)
         left_hand_q = self.robot_model.get_hand_actuated_joints(q, side="left")
         right_hand_q = self.robot_model.get_hand_actuated_joints(q, side="right")
-        whole_q = np.zeros_like(q)
-        whole_q[self.robot_model.get_joint_group_indices("body")] = body_q
-        whole_q[self.robot_model.get_joint_group_indices("left_hand")] = left_hand_q
-        whole_q[self.robot_model.get_joint_group_indices("right_hand")] = right_hand_q
-
-        return whole_q
+        return np.concatenate([body_q[:22], left_hand_q, body_q[22:], right_hand_q])
 
     def set_ik_indicator(self, teleop_cmd):
         """Set the IK indicators for the simulator"""
@@ -243,7 +251,19 @@ class SyncEnv(gym.Env):
 
     def queue_action(self, action: Dict[str, any]):
         # action is in pinocchio joint order, we need to convert it to actuator order
-        action_q = self.convert_q_to_actuated_joint_order(action["q"])
+        q = action["q"].copy()
+        for side in ("left", "right"):
+            value = action.get(f"{side}_hand_trigger")
+            if value is None:
+                self.hand_sequences[side].reset()
+                self.hand_target_valid[side] = False
+            else:
+                target = self.hand_sequences[side].update(trigger(value)[0], self.base_env.sim.data.time)
+                if target is not None:
+                    self.hand_targets[side] = target
+                    self.hand_target_valid[side] = True
+            q[self.robot_model.get_hand_actuated_joint_indices(side)] = self.hand_targets[side] * JOINT_MAX
+        action_q = self.convert_q_to_actuated_joint_order(q)
 
         # Compute gravity compensation torques if enabled
         tau_q = np.zeros_like(action_q)

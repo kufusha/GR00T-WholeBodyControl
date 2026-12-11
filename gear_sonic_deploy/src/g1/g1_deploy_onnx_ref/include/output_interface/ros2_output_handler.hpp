@@ -25,12 +25,12 @@
  *   body_q               | double[29]   | Joint positions (MuJoCo order + default offsets).
  *   body_dq              | double[29]   | Joint velocities (MuJoCo order).
  *   last_action          | double[29]   | Last policy action (MuJoCo order, scaled + offset).
- *   left_hand_q          | double[7]    | Left-hand joint positions.
- *   left_hand_dq         | double[7]    | Left-hand joint velocities.
- *   right_hand_q         | double[7]    | Right-hand joint positions.
- *   right_hand_dq        | double[7]    | Right-hand joint velocities.
- *   last_left_hand_action| double[7]    | Last left-hand action.
- *   last_right_hand_action| double[7]   | Last right-hand action.
+ *   left_hand_q          | double[6]    | Left-hand joint positions.
+ *   left_hand_dq         | double[6]    | Left-hand joint velocities.
+ *   right_hand_q         | double[6]    | Right-hand joint positions.
+ *   right_hand_dq        | double[6]    | Right-hand joint velocities.
+ *   last_left_hand_action| double[1]    | Last left-hand action.
+ *   last_right_hand_action| double[1]   | Last right-hand action.
  *   token_state          | double[N]    | Encoder token state (empty if not available).
  *   init_base_quat       | double[4]    | Initial base quaternion (if heading state available).
  *   delta_heading        | double       | Delta heading (if heading state available).
@@ -164,8 +164,8 @@ public:
         const std::array<double, 9>& vr_3point_position,
         const std::array<double, 12>& vr_3point_orientation,
         const std::array<double, 3>& vr_3point_compliance,
-        const std::array<double, 7>& left_hand_joint,
-        const std::array<double, 7>& right_hand_joint,
+        const std::array<double, 1>& left_hand_joint,
+        const std::array<double, 1>& right_hand_joint,
         const std::array<double, 4>& init_ref_data_root_rot_array,
         DataBuffer<HeadingState>& heading_state_buffer,
         std::shared_ptr<const MotionSequence> current_motion,
@@ -372,7 +372,7 @@ private:
         }
         
         // Create a map with all entry fields (17 base fields + 2 optional heading fields)
-        int num_fields = 17;
+        int num_fields = 22;
         if (has_heading_state) {
             num_fields += 2;  // Add init_base_quat and delta_heading
         }
@@ -481,42 +481,56 @@ private:
             }
         }
         
-        // Pack left_hand_q (7 doubles)
+        // Pack left_hand_q (6 doubles)
+        pk.pack("hand_current");
+        pk.pack_array(state.hand_current.size());
+        for (const auto& val : state.hand_current) pk.pack(val);
+        pk.pack("hand_target");
+        pk.pack_array(state.hand_target.size());
+        for (const auto& val : state.hand_target) pk.pack(val);
+        pk.pack("hand_target_valid");
+        pk.pack_array(state.hand_target_valid.size());
+        for (const auto& val : state.hand_target_valid) pk.pack(val);
+        pk.pack("left_hand_state_valid");
+        pk.pack(state.hand_state_valid[0] > 0.5);
+        pk.pack("right_hand_state_valid");
+        pk.pack(state.hand_state_valid[1] > 0.5);
+
         pk.pack("left_hand_q");
         pk.pack_array(state.left_hand_q.size());
         for (const auto& val : state.left_hand_q) {
             pk.pack(val);
         }
         
-        // Pack left_hand_dq (7 doubles)
+        // Pack left_hand_dq (6 doubles)
         pk.pack("left_hand_dq");
         pk.pack_array(state.left_hand_dq.size());
         for (const auto& val : state.left_hand_dq) {
             pk.pack(val);
         }
         
-        // Pack right_hand_q (7 doubles)
+        // Pack right_hand_q (6 doubles)
         pk.pack("right_hand_q");
         pk.pack_array(state.right_hand_q.size());
         for (const auto& val : state.right_hand_q) {
             pk.pack(val);
         }
         
-        // Pack right_hand_dq (7 doubles)
+        // Pack right_hand_dq (6 doubles)
         pk.pack("right_hand_dq");
         pk.pack_array(state.right_hand_dq.size());
         for (const auto& val : state.right_hand_dq) {
             pk.pack(val);
         }
         
-        // Pack last_left_hand_action (7 doubles)
+        // Pack last_left_hand_action (1 double)
         pk.pack("last_left_hand_action");
         pk.pack_array(state.last_left_hand_action.size());
         for (const auto& val : state.last_left_hand_action) {
             pk.pack(val);
         }
         
-        // Pack last_right_hand_action (7 doubles)
+        // Pack last_right_hand_action (1 double)
         pk.pack("last_right_hand_action");
         pk.pack_array(state.last_right_hand_action.size());
         for (const auto& val : state.last_right_hand_action) {

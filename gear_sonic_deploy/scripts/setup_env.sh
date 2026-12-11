@@ -305,6 +305,17 @@ if [ -d "/opt/onnxruntime/lib" ]; then
     export LD_LIBRARY_PATH="/opt/onnxruntime/lib:$LD_LIBRARY_PATH"
 fi
 
+# Keep Unitree's CycloneDDS C and C++ libraries together. ROS2's libddsc has
+# the same SONAME but can corrupt Unitree-generated topic types at runtime.
+# Apply this after ROS2 and the other runtime paths have been configured.
+G1_DEPLOY_DDS_LIB_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)/thirdparty/unitree_sdk2/thirdparty/lib/$ARCH"
+if [ -f "$G1_DEPLOY_DDS_LIB_DIR/libddsc.so.0" ] && [ -f "$G1_DEPLOY_DDS_LIB_DIR/libddscxx.so.0" ]; then
+    export LD_LIBRARY_PATH="$G1_DEPLOY_DDS_LIB_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    echo "✅ Unitree DDS runtime configured: $G1_DEPLOY_DDS_LIB_DIR"
+else
+    echo "⚠️  Unitree DDS runtime libraries not found in $G1_DEPLOY_DDS_LIB_DIR"
+fi
+
 # Set up Git LFS (if not already done)
 if command -v git-lfs &> /dev/null; then
     git lfs install &> /dev/null

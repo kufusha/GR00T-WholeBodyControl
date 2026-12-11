@@ -141,7 +141,7 @@ class G1(LeggedManipulatorModel):
     @property
     def default_gripper(self):
         # return {"right": None, "left": None}
-        return {"right": "G1ThreeFingerRightHand", "left": "G1ThreeFingerLeftHand"}
+        return {"right": "Revo2RightHand", "left": "Revo2LeftHand"}
 
     @property
     def init_qpos(self):

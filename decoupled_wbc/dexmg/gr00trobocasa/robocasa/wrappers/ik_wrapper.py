@@ -3,7 +3,7 @@ from copy import deepcopy
 
 import numpy as np
 
-from robocasa.models.grippers import G1ThreeFingerLeftHand, G1ThreeFingerRightHand
+from robocasa.models.grippers import Revo2LeftHand, Revo2RightHand
 from robosuite.examples.third_party_controller.mink_controller import IKSolverMink
 from robosuite.models.grippers import InspireLeftHand, InspireRightHand
 from robosuite.models.grippers import FourierLeftHand, FourierRightHand
@@ -140,8 +140,8 @@ class IKWrapper(VisualizationWrapper):
                     and not isinstance(gripper, InspireRightHand)
                     and not isinstance(gripper, FourierLeftHand)
                     and not isinstance(gripper, FourierRightHand)
-                    and not isinstance(gripper, G1ThreeFingerLeftHand)
-                    and not isinstance(gripper, G1ThreeFingerRightHand)
+                    and not isinstance(gripper, Revo2LeftHand)
+                    and not isinstance(gripper, Revo2RightHand)
                 ):
                     continue
 

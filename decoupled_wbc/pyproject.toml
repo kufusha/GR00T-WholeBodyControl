@@ -86,7 +86,7 @@ include = ["decoupled_wbc*"]
 include-package-data = true
 
 [tool.setuptools.package-data]
-decoupled_wbc = ["py.typed", "**/*.json", "**/*.yaml"]
+decoupled_wbc = ["py.typed", "**/*.json", "**/*.yaml", "**/*.urdf", "**/*.xml", "**/*.STL", "**/revo2/LICENSE", "**/revo2/NOTICE"]
 
 [tool.setuptools.dynamic]
 version = {attr = "decoupled_wbc.version.VERSION"}

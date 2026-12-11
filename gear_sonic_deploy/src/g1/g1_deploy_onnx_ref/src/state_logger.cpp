@@ -56,6 +56,10 @@ StateLogger::StateLogger(std::string csv_dir, size_t ring_capacity, int num_join
   sink_left_hand_dq_(enable_csv, csv_path_, "left_hand_dq", "left_hand_dq", FileSink::HeaderType::VECTOR),
   sink_right_hand_q_(enable_csv, csv_path_, "right_hand_q", "right_hand_q", FileSink::HeaderType::VECTOR),
   sink_right_hand_dq_(enable_csv, csv_path_, "right_hand_dq", "right_hand_dq", FileSink::HeaderType::VECTOR),
+  sink_hand_current_(enable_csv, csv_path_, "hand_current", "hand_current", FileSink::HeaderType::VECTOR),
+  sink_hand_target_(enable_csv, csv_path_, "hand_target", "hand_target", FileSink::HeaderType::VECTOR),
+  sink_hand_state_valid_(enable_csv, csv_path_, "hand_state_valid", "hand_state_valid", FileSink::HeaderType::VECTOR),
+  sink_hand_target_valid_(enable_csv, csv_path_, "hand_target_valid", "hand_target_valid", FileSink::HeaderType::VECTOR),
   sink_left_hand_action_(enable_csv, csv_path_, "left_hand_action", "left_hand_act", FileSink::HeaderType::VECTOR),
   sink_right_hand_action_(enable_csv, csv_path_, "right_hand_action", "right_hand_act", FileSink::HeaderType::VECTOR),
   sink_token_state_(enable_csv, csv_path_, "token_state", "token", FileSink::HeaderType::VECTOR),
@@ -100,6 +104,10 @@ uint64_t StateLogger::LogFullState(const std::array<double, 4>& base_quat,
                                    const std::span<double>& right_hand_dq,
                                    const std::span<double>& last_left_hand_action,
                                    const std::span<double>& last_right_hand_action,
+                                   const std::array<double, 12>& hand_current,
+                                   const std::array<double, 12>& hand_target,
+                                   const std::array<double, 2>& hand_state_valid,
+                                   const std::array<double, 2>& hand_target_valid,
                                    double ros_timestamp) {
   Entry e;
   e.index = next_index_.fetch_add(1, std::memory_order_relaxed);
@@ -122,6 +130,10 @@ uint64_t StateLogger::LogFullState(const std::array<double, 4>& base_quat,
   e.motor_torque.assign(std::begin(motor_torque), std::end(motor_torque));
 
   // Copy hand state and action containers
+  e.hand_current = hand_current;
+  e.hand_target = hand_target;
+  e.hand_state_valid = hand_state_valid;
+  e.hand_target_valid = hand_target_valid;
   e.left_hand_q.assign(std::begin(left_hand_q), std::end(left_hand_q));
   e.left_hand_dq.assign(std::begin(left_hand_dq), std::end(left_hand_dq));
   e.right_hand_q.assign(std::begin(right_hand_q), std::end(right_hand_q));
@@ -303,6 +315,10 @@ void StateLogger::appendCsvLinesSplit_(const Entry& e) {
   sink_motor_temperature_.writeLine(idx, t_ms, t_realtime_ms, t_monotonic_ms, t_ros, std::span(e.motor_temperature));
   sink_motor_error_.writeLine(idx, t_ms, t_realtime_ms, t_monotonic_ms, t_ros, std::span(e.motor_error));
   sink_motor_torque_.writeLine(idx, t_ms, t_realtime_ms, t_monotonic_ms, t_ros, std::span(e.motor_torque));
+  sink_hand_current_.writeLine(idx, t_ms, t_realtime_ms, t_monotonic_ms, t_ros, std::span(e.hand_current));
+  sink_hand_target_.writeLine(idx, t_ms, t_realtime_ms, t_monotonic_ms, t_ros, std::span(e.hand_target));
+  sink_hand_state_valid_.writeLine(idx, t_ms, t_realtime_ms, t_monotonic_ms, t_ros, std::span(e.hand_state_valid));
+  sink_hand_target_valid_.writeLine(idx, t_ms, t_realtime_ms, t_monotonic_ms, t_ros, std::span(e.hand_target_valid));
   sink_left_hand_q_.writeLine(idx, t_ms, t_realtime_ms, t_monotonic_ms, t_ros, std::span(e.left_hand_q));
   sink_left_hand_dq_.writeLine(idx, t_ms, t_realtime_ms, t_monotonic_ms, t_ros, std::span(e.left_hand_dq));
   sink_right_hand_q_.writeLine(idx, t_ms, t_realtime_ms, t_monotonic_ms, t_ros, std::span(e.right_hand_q));
@@ -491,13 +507,13 @@ Entry StateLogger::makeZeroEntry_() const {
   if (configured_num_actions_ > 0) {
     e.last_action.assign(static_cast<size_t>(configured_num_actions_), 0.0);
   }
-  // Hand data (7 motors each)
-  e.left_hand_q.assign(7, 0.0);
-  e.left_hand_dq.assign(7, 0.0);
-  e.right_hand_q.assign(7, 0.0);
-  e.right_hand_dq.assign(7, 0.0);
-  e.last_left_hand_action.assign(7, 0.0);
-  e.last_right_hand_action.assign(7, 0.0);
+  // Revo2 state: six motors; action: one PICO trigger per hand
+  e.left_hand_q.assign(6, 0.0);
+  e.left_hand_dq.assign(6, 0.0);
+  e.right_hand_q.assign(6, 0.0);
+  e.right_hand_dq.assign(6, 0.0);
+  e.last_left_hand_action.assign(1, 0.0);
+  e.last_right_hand_action.assign(1, 0.0);
   // Post-state data (default to no post-state data)
   e.has_post_state_data = false;
   e.token_state.clear();

@@ -270,11 +270,11 @@ class DataExporterConfig(BaseConfig, ComposedCameraClientConfig):
     task_prompt: str = "demo"
     """Language Task prompt for the dataset."""
 
-    state_dim: int = 43
-    """Size of the state."""
+    state_dim: int = 41
+    """Body positions (29) and Revo2 motor states (6 per hand)."""
 
-    action_dim: int = 43
-    """Size of the action."""
+    action_dim: int = 31
+    """Body targets (29) and Revo2 trigger inputs (1 per hand)."""
 
     teleoperator_username: Optional[str] = None
     """Teleoperator username."""

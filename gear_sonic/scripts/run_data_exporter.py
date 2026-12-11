@@ -31,7 +31,9 @@ import tyro
 import zmq
 
 from gear_sonic.data.exporter import Gr00tDataExporter
+from gear_sonic.utils.revo2 import trigger
 from gear_sonic.data.features_sonic_vla import (
+    build_proprioception_frame,
     get_features_sonic_vla,
     get_g1_robot_model,
     get_modality_config_sonic_vla,
@@ -242,6 +244,7 @@ class GrootDataCollector:
         self.obs_act_buffer = deque(maxlen=100)
         self.latest_image_msg = None
         self.latest_proprio_msg = None
+        self._proprio_received_monotonic = 0.
         self.latest_sonic_msg = None
         self.latest_planner_msg = None
 
@@ -304,6 +307,7 @@ class GrootDataCollector:
             msg["ros_timestamp"] = time.time()
 
         self.latest_proprio_msg = msg
+        self._proprio_received_monotonic = time.monotonic()
 
     def _check_recording_commands(self):
         """Check keyboard + ZMQ toggle flags for recording commands."""
@@ -499,7 +503,7 @@ class GrootDataCollector:
             if arr.ndim > 1:
                 arr = arr[0]
             return arr.astype(np.float32)
-        return np.zeros(7, dtype=np.float32)
+        return np.zeros(1, dtype=np.float32)
 
     @staticmethod
     def _extract_bool(pose_data: dict, key: str) -> bool:
@@ -569,6 +573,8 @@ class GrootDataCollector:
         if self._episode_state.get_state() != self._episode_state.RECORDING:
             return self._finalize_frame(t_start)
 
+        if time.monotonic() - self._proprio_received_monotonic > .5:
+            return self._finalize_frame(t_start)
         return self._add_data_frame_sonic(t_start)
 
     def _add_data_frame_sonic(self, t_start: float) -> bool:
@@ -576,37 +582,20 @@ class GrootDataCollector:
         assert self.latest_proprio_msg is not None
         proprio = self.latest_proprio_msg
 
-        whole_q = self.robot_model.get_configuration_from_actuated_joints(
-            body_actuated_joint_values=proprio["body_q"],
-            left_hand_actuated_joint_values=proprio["left_hand_q"],
-            right_hand_actuated_joint_values=proprio["right_hand_q"],
-        )
-        whole_action_wbc = self.robot_model.get_configuration_from_actuated_joints(
-            body_actuated_joint_values=proprio["last_action"],
-            left_hand_actuated_joint_values=proprio["last_left_hand_action"],
-            right_hand_actuated_joint_values=proprio["last_right_hand_action"],
-        )
-
-        self.robot_model.cache_forward_kinematics(whole_q)
-        eef_parts = []
-        for side in ["left", "right"]:
-            placement = self.robot_model.frame_placement(
-                self.robot_model.supplemental_info.hand_frame_names[side]
-            )
-            pos = placement.translation[:3]
-            quat = R.from_matrix(placement.rotation).as_quat(scalar_first=True)
-            eef_parts.append(np.concatenate([pos, quat]))
-        observation_eef_state = np.concatenate(eef_parts)
-
-        frame_data: dict = {
-            "observation.state": whole_q,
-            "observation.eef_state": observation_eef_state,
-            "action.wbc": whole_action_wbc,
-        }
+        try:
+            frame_data = build_proprioception_frame(self.robot_model, proprio)
+        except (KeyError, ValueError) as error:
+            self._print_and_say(f"Skipping invalid Revo2 frame: {error}", say=False)
+            return self._finalize_frame(t_start)
 
         self._add_cpp_state_features(frame_data, proprio)
 
         sonic_latency_ms = self._add_sonic_pose_features(frame_data)
+
+        for side in ("left", "right"):
+            frame_data[f"teleop.{side}_hand_joints"] = trigger(
+                proprio[f"last_{side}_hand_action"]
+            ).astype(np.float32)
 
         self._add_images_to_frame_data(frame_data)
 
@@ -757,13 +746,13 @@ class GrootDataCollector:
             hand_msg["left_hand_joints"].astype(np.float32)
             if hand_msg is not None
             and hand_msg.get("left_hand_joints") is not None
-            else np.zeros(7, dtype=np.float32)
+            else np.zeros(1, dtype=np.float32)
         )
         frame_data["teleop.right_hand_joints"] = (
             hand_msg["right_hand_joints"].astype(np.float32)
             if hand_msg is not None
             and hand_msg.get("right_hand_joints") is not None
-            else np.zeros(7, dtype=np.float32)
+            else np.zeros(1, dtype=np.float32)
         )
 
         # Planner command fields
@@ -929,6 +918,9 @@ def main(config: SonicDataExporterConfig):
     robot_config = poll_robot_config_zmq(
         config.state_zmq_host, config.state_zmq_port, config.robot_config_timeout
     )
+
+    if robot_config.get("hand_type") != "revo2" or robot_config.get("hand_schema_version") != 1:
+        raise ValueError("Revo2 collection requires the rebuilt deployment with hand_schema_version=1")
 
     data_exporter = Gr00tDataExporter.create(
         save_root=f"{config.root_output_dir}/{config.dataset_name}",

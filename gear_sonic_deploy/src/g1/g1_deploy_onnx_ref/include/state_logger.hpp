@@ -29,8 +29,8 @@
  *   dq.csv              | Joint velocities (hardware order)
  *   action.csv          | Policy actions (hardware order, scaled + offset)
  *   motor_temperature.csv | Motor temperatures (2 per motor: winding, driver)
- *   left_hand_q/dq.csv  | Left Dex3 hand positions / velocities
- *   right_hand_q/dq.csv | Right Dex3 hand positions / velocities
+ *   left_hand_q/dq.csv  | Left Revo2 hand positions / velocities
+ *   right_hand_q/dq.csv | Right Revo2 hand positions / velocities
  *   left/right_hand_action.csv | Hand actions
  *   token_state.csv     | Encoder token output
  *   encoder_mode.csv    | Encoder mode per tick
@@ -103,13 +103,17 @@ class StateLogger {
     // Motor estimated torque (one per motor, Nm)
     std::vector<double> motor_torque;  // size = num_joints
 
-    // Dex3 hands (7 motors each)
-    std::vector<double> left_hand_q;       // size = 7 (q positions)
-    std::vector<double> left_hand_dq;      // size = 7 (dq velocities)
-    std::vector<double> right_hand_q;      // size = 7 (q positions)
-    std::vector<double> right_hand_dq;     // size = 7 (dq velocities)
-    std::vector<double> last_left_hand_action;  // size = 7
-    std::vector<double> last_right_hand_action; // size = 7
+    // Revo2 hands (6 motors each); actions are PICO trigger values
+    std::vector<double> left_hand_q;       // size = 6 (normalized positions)
+    std::vector<double> left_hand_dq;      // size = 6 (SDK speed / 1000)
+    std::vector<double> right_hand_q;      // size = 6 (normalized positions)
+    std::vector<double> right_hand_dq;     // size = 6 (SDK speed / 1000)
+    std::array<double, 12> hand_current{};
+    std::array<double, 12> hand_target{};
+    std::array<double, 2> hand_state_valid{};
+    std::array<double, 2> hand_target_valid{};
+    std::vector<double> last_left_hand_action;  // size = 1
+    std::vector<double> last_right_hand_action; // size = 1
 
     // Post-state data (set after initial state logging via LogPostState)
     bool has_post_state_data = false;
@@ -170,6 +174,10 @@ class StateLogger {
                         const std::span<double>& right_hand_dq,
                         const std::span<double>& last_left_hand_action,
                         const std::span<double>& last_right_hand_action,
+                        const std::array<double, 12>& hand_current,
+                        const std::array<double, 12>& hand_target,
+                        const std::array<double, 2>& hand_state_valid,
+                        const std::array<double, 2>& hand_target_valid,
                         double ros_timestamp = 0.0);
 
   /**
@@ -244,6 +252,10 @@ class StateLogger {
   FileSink sink_left_hand_dq_;
   FileSink sink_right_hand_q_;
   FileSink sink_right_hand_dq_;
+  FileSink sink_hand_current_;
+  FileSink sink_hand_target_;
+  FileSink sink_hand_state_valid_;
+  FileSink sink_hand_target_valid_;
   FileSink sink_left_hand_action_;
   FileSink sink_right_hand_action_;
   FileSink sink_token_state_;      // Post-state data (token from encoder)

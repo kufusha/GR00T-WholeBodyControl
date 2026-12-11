@@ -563,7 +563,7 @@ class MotionLibBase:
         return self.dof_vel[motion_steps + length_starts]
 
     def get_hand_dof_pos(self, motion_ids, motion_steps):
-        """Get hand DOF positions if available (for 43-DOF motion on 43-DOF robot)."""
+        """Get active hand motor angles if available (12 Revo2 joints in DDS order)."""
         if not hasattr(self, "hand_dof_pos") or self.hand_dof_pos is None:
             return None
         length_starts = self.length_starts[motion_ids]
@@ -1514,7 +1514,7 @@ class MotionLibBase:
         if "dof_pos" in motions[0].__dict__:
             self.dof_pos = torch.cat([m.dof_pos for m in motions], dim=0).float().to(self._device)
 
-        # Store hand DOF positions if available (for 43-DOF motion)
+        # Store active hand motor angles if available; Revo2 expects 12 values.
         if "hand_dof_pos" in motions[0].__dict__:
             self.hand_dof_pos = (
                 torch.cat([m.hand_dof_pos for m in motions], dim=0).float().to(self._device)
@@ -2132,6 +2132,8 @@ class MotionLibBase:
                 hand_dof_count = self.m_cfg.get("hand_dof_count", 0)
                 if hand_dof_count > 0 and "dof" in curr_file:
                     raw_dof = to_torch(curr_file["dof"]).clone()[start:end]
+                    if hand_dof_count != 12 or raw_dof.shape[-1] != 41:
+                        raise ValueError("Revo2 motion DOFs must be body 29 + motor angles 12 (radians)")
                     if raw_dof.shape[-1] > 29:
                         # Extract hand DOFs (indices 29 onwards) and interpolate to target FPS
                         hand_dof = raw_dof[:, 29 : 29 + hand_dof_count]

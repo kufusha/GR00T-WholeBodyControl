@@ -43,15 +43,15 @@
  *   9  | body_dq                | double[29]   | Joint velocities.
  *      |                        |              |
  *      | **Hand joints**        |              |
- *  10  | left_hand_q            | double[7]    | Left-hand joint positions (from state logger).
- *  11  | left_hand_dq           | double[7]    | Left-hand joint velocities.
- *  12  | right_hand_q           | double[7]    | Right-hand joint positions (from state logger).
- *  13  | right_hand_dq          | double[7]    | Right-hand joint velocities.
+ *  10  | left_hand_q            | double[6]    | Left Revo2 normalized positions (from state logger).
+ *  11  | left_hand_dq           | double[6]    | Left SDK speed / 1000.
+ *  12  | right_hand_q           | double[6]    | Right Revo2 normalized positions (from state logger).
+ *  13  | right_hand_dq          | double[6]    | Right SDK speed / 1000.
  *      |                        |              |
  *      | **Policy actions**     |              |
  *  14  | last_action            | double[29]   | Last body action (scaled + default offsets).
- *  15  | last_left_hand_action  | double[7]    | Last left-hand action.
- *  16  | last_right_hand_action | double[7]    | Last right-hand action.
+ *  15  | last_left_hand_action  | double[1]    | Last left-hand action.
+ *  16  | last_right_hand_action | double[1]    | Last right-hand action.
  *      |                        |              |
  *      | **Encoder**            |              |
  *  17  | token_state            | double[N]    | Encoder token state (empty array if N/A).
@@ -69,8 +69,8 @@
  *  23  | base_trans_measured    | double[3]    | Measured base translation (fixed default).
  *  24  | base_quat_measured     | double[4]    | Measured base quaternion (= base_quat).
  *  25  | body_q_measured        | double[29]   | Measured joint positions (= body_q).
- *  26  | left_hand_q_measured   | double[7]    | Measured left-hand Dex3 positions.
- *  27  | right_hand_q_measured  | double[7]    | Measured right-hand Dex3 positions.
+ *  26  | left_hand_trigger   | double[1]    | Left Revo2 trigger value.
+ *  27  | right_hand_trigger  | double[1]    | Right Revo2 trigger value.
  *      |                        |              |
  *      | **Viz: VR 3-point**    |              |
  *  28  | vr_3point_position     | double[9]    | VR positions (3×xyz, target body frame).
@@ -164,8 +164,8 @@ public:
         const std::array<double, 9>& vr_3point_position,
         const std::array<double, 12>& vr_3point_orientation,
         const std::array<double, 3>& vr_3point_compliance,
-        const std::array<double, 7>& left_hand_joint,
-        const std::array<double, 7>& right_hand_joint,
+        const std::array<double, 1>& left_hand_joint,
+        const std::array<double, 1>& right_hand_joint,
         const std::array<double, 4>& init_ref_data_root_rot_array,
         DataBuffer<HeadingState>& heading_state_buffer,
         std::shared_ptr<const MotionSequence> current_motion,
@@ -279,9 +279,9 @@ private:
             has_heading_state = true;
         }
 
-        // State-logger fields: 18 base + 2 optional heading
+        // State-logger fields: 23 base + 2 optional heading
         // Visualisation fields: output_data_map_.size() (typically 11)
-        int num_state_fields = has_heading_state ? 20 : 18;
+        int num_state_fields = has_heading_state ? 25 : 23;
         int num_viz_fields = static_cast<int>(output_data_map_.size());
         pk.pack_map(num_state_fields + num_viz_fields);
 
@@ -348,6 +348,20 @@ private:
             for (const auto& val : state.last_action) pk.pack(val);
         }
 
+        pk.pack("hand_current");
+        pk.pack_array(state.hand_current.size());
+        for (const auto& val : state.hand_current) pk.pack(val);
+        pk.pack("hand_target");
+        pk.pack_array(state.hand_target.size());
+        for (const auto& val : state.hand_target) pk.pack(val);
+        pk.pack("hand_target_valid");
+        pk.pack_array(state.hand_target_valid.size());
+        for (const auto& val : state.hand_target_valid) pk.pack(val);
+        pk.pack("left_hand_state_valid");
+        pk.pack(state.hand_state_valid[0] > 0.5);
+        pk.pack("right_hand_state_valid");
+        pk.pack(state.hand_state_valid[1] > 0.5);
+
         pk.pack("left_hand_q");
         pk.pack_array(state.left_hand_q.size());
         for (const auto& val : state.left_hand_q) pk.pack(val);
@@ -397,7 +411,7 @@ private:
         // ---- Visualisation fields (from output_data_map_) ----
         // Adds: base_trans_target, base_quat_target, body_q_target,
         //       base_trans_measured, base_quat_measured, body_q_measured,
-        //       left_hand_q_measured, right_hand_q_measured,
+        //       left_hand_trigger, right_hand_trigger,
         //       vr_3point_position, vr_3point_orientation, vr_3point_compliance
         for (const auto& [key, values] : output_data_map_) {
             pk.pack(key);

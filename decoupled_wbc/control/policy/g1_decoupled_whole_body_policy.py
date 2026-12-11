@@ -24,6 +24,7 @@ class G1DecoupledWholeBodyPolicy(Policy):
         self.robot_model = robot_model
         self.lower_body_policy = lower_body_policy
         self.upper_body_policy = upper_body_policy
+        self.hand_triggers = {}
         self.last_goal_time = time_module.monotonic()
         self.is_in_teleop_mode = False  # Track if lower body is in teleop mode
 
@@ -45,6 +46,8 @@ class G1DecoupledWholeBodyPolicy(Policy):
         """
         # Update goal timestamp for timeout safety
         self.last_goal_time = time_module.monotonic()
+
+        self.hand_triggers = {key: goal[key] for key in ("left_hand_trigger", "right_hand_trigger") if key in goal}
 
         upper_body_goal = {}
         lower_body_goal = {}
@@ -142,9 +145,9 @@ class G1DecoupledWholeBodyPolicy(Policy):
             : len(lower_body_indices)
         ]  # lower body (legs + waist)
 
-        self.last_action = {"q": q}
-
-        return {"q": q}
+        hand_triggers = self.hand_triggers if current_time - self.last_goal_time <= .5 else {}
+        self.last_action = {"q": q, "body_q": self.robot_model.get_body_actuated_joints(q), **hand_triggers}
+        return self.last_action
 
     def handle_keyboard_button(self, key):
         try:

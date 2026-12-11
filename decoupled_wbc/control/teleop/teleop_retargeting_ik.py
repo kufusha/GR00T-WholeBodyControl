@@ -47,6 +47,7 @@ class TeleopRetargetingIK(Policy):
         self.body_ik_solver.register_robot(self.body)
 
         # Hand IK solvers are hand specific, so we pass them in the constructor
+        self.hand_triggers = {}
         self.left_hand_ik_solver = left_hand_ik_solver
         self.right_hand_ik_solver = right_hand_ik_solver
 
@@ -58,6 +59,7 @@ class TeleopRetargetingIK(Policy):
             time.sleep(1)  # wait for the visualizer to start
 
         self.in_warmup = True
+        self.hand_triggers = {}
         self._most_recent_ik_data = None
         self._most_recent_q = self.full_robot.default_body_pose.copy()
 
@@ -89,8 +91,8 @@ class TeleopRetargetingIK(Policy):
         Solve the inverse kinematics problem for the given target poses.
         Args:
             body_target_pose: Dictionary of link names and their corresponding target pose.
-            left_hand_target_pose: Dictionary with key "position" mapping to a (25, 4, 4) np.ndarray from AVP data
-            right_hand_target_pose: Dictionary with key "position" mapping to a (25, 4, 4) np.ndarray from AVP data
+            left_hand_target_pose: Dictionary with one normalized PICO "trigger" value.
+            right_hand_target_pose: Dictionary with one normalized PICO "trigger" value.
             q: Initial configuration vector.
         Returns:
             Configuration vector that achieves the target poses.
@@ -106,17 +108,10 @@ class TeleopRetargetingIK(Policy):
             # If no body target pose is provided, set the body to the default pose
             body_q = self.full_robot.default_body_pose.copy()
 
-        if left_hand_target_pose is not None:
-            left_hand_actuated_q = self.left_hand_ik_solver(left_hand_target_pose)
-            body_q[self.full_robot.get_hand_actuated_joint_indices(side="left")] = (
-                left_hand_actuated_q
-            )
-
-        if right_hand_target_pose is not None:
-            right_hand_actuated_q = self.right_hand_ik_solver(right_hand_target_pose)
-            body_q[self.full_robot.get_hand_actuated_joint_indices(side="right")] = (
-                right_hand_actuated_q
-            )
+        self.hand_triggers = {}
+        for side, data in (("left", left_hand_target_pose), ("right", right_hand_target_pose)):
+            if data is not None and "trigger" in data:
+                self.hand_triggers[f"{side}_hand_trigger"] = getattr(self, f"{side}_hand_ik_solver")(data)
 
         if self.enable_visualization:
             self.visualizer.visualize(np.array(body_q))
@@ -129,6 +124,7 @@ class TeleopRetargetingIK(Policy):
         self.full_robot.reset_forward_kinematics()
         self.body_ik_solver.initialize()
         # If in the future, the hand IK solver has initialize method, call it
+        self.hand_triggers = {}
         self._most_recent_ik_data = None
         self._most_recent_q = self.full_robot.default_body_pose.copy()
         self.in_warmup = True

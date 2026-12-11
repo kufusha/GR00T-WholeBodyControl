@@ -131,10 +131,6 @@ class PicoStreamer(BaseStreamer):
             self.current_base_height -= height_increment
         self.current_base_height = np.clip(self.current_base_height, 0.2, 0.74)
 
-        # Get gripper commands
-        left_fingers = self._generate_finger_data(pico_data, "left")
-        right_fingers = self._generate_finger_data(pico_data, "right")
-
         # Get activation commands
         toggle_policy_action_tmp = pico_data["left_menu_button"] and (
             pico_data["left_trigger"] > 0.5
@@ -175,8 +171,8 @@ class PicoStreamer(BaseStreamer):
             ik_data={
                 "left_wrist": left_controller_T,
                 "right_wrist": right_controller_T,
-                "left_fingers": {"position": left_fingers},
-                "right_fingers": {"position": right_fingers},
+                "left_fingers": {"trigger": np.array([pico_data["left_trigger"]])},
+                "right_fingers": {"trigger": np.array([pico_data["right_trigger"]])},
             },
             control_data={
                 "base_height_command": self.current_base_height,
@@ -244,26 +240,6 @@ class PicoStreamer(BaseStreamer):
         # Normalize the output to be between -1 and 1 after dead zone
         return sign * (abs(value) - dead_zone) / (1.0 - dead_zone)
 
-    def _generate_finger_data(self, pico_data, hand):
-        """Generate finger position data."""
-        fingertips = np.zeros([25, 4, 4])
-
-        thumb = 0
-        index = 5
-        middle = 10
-        ring = 15
-
-        # Control thumb based on shoulder button state (index 4 is thumb tip)
-        fingertips[4 + thumb, 0, 3] = 1.0  # open thumb
-        if not pico_data["left_menu_button"]:
-            if pico_data[f"{hand}_trigger"] > 0.5 and not pico_data[f"{hand}_grip"] > 0.5:
-                fingertips[4 + index, 0, 3] = 1.0  # close index
-            elif pico_data[f"{hand}_trigger"] > 0.5 and pico_data[f"{hand}_grip"] > 0.5:
-                fingertips[4 + middle, 0, 3] = 1.0  # close middle
-            elif not pico_data[f"{hand}_trigger"] > 0.5 and pico_data[f"{hand}_grip"] > 0.5:
-                fingertips[4 + ring, 0, 3] = 1.0  # close ring
-
-        return fingertips
 
 
 if __name__ == "__main__":

@@ -232,6 +232,22 @@ class Gr00tDataExporter(LeRobotDataset):
                 use_videos=True,
                 data_collection_info=data_collection_info,
             )
+        # Reject old hand layouts before opening any video files or appending data.
+        def schema(source):
+            defaults = {"timestamp", "frame_index", "episode_index", "index", "task_index"}
+            return json.loads(json.dumps({
+                key: {field: value.get(field) for field in ("dtype", "shape", "names")}
+                for key, value in source.items() if key not in defaults
+            }))
+
+        if (schema(obj.meta.features) != schema(features)
+                or obj.meta.modality_config != json.loads(json.dumps(modality_config))
+                or obj.meta.fps != fps):
+            raise ValueError(
+                "Dataset features, modalities or FPS differ from this recording session. "
+                "Use a new dataset directory for Revo2; old hand datasets cannot be appended."
+            )
+
         obj.tolerance_s = tolerance_s
         obj.video_backend = (
             "pyav"  # NOTE(fengyuanh): Only used in training, not relevant for exporting

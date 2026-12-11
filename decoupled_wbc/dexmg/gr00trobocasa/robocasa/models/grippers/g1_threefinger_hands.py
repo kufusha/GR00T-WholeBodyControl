@@ -1,170 +1,47 @@
-"""
-Dexterous hands for GR1 robot.
-"""
-
+"""Revo2 six-motor hands mounted on G1 (filenames kept for scene references)."""
 import numpy as np
-
 from robosuite.models.grippers.gripper_model import GripperModel
-from robosuite.utils.mjcf_utils import xml_path_completion
-from robosuite.utils.mjcf_utils import find_parent, xml_path_completion
 from robosuite.models.grippers import register_gripper
-
+from robosuite.utils.mjcf_utils import xml_path_completion
 import robocasa.models
 
 
-@register_gripper
-class G1ThreeFingerLeftHand(GripperModel):
-    """
-    Dexterous left hand of G1 robot
-    Args:
-        idn (int or str): Number or some other unique identification string for this gripper instance
-    """
+class _Revo2Hand(GripperModel):
+    side = "left"
 
     def __init__(self, idn=0):
-        super().__init__(
-            xml_path_completion(
-                "robots/unitree_g1/g1_threefinger_left_hand.xml",
-                root=robocasa.models.assets_root,
-            ),
-            idn=idn,
-        )
+        super().__init__(xml_path_completion(
+            f"robots/unitree_g1/g1_threefinger_{self.side}_hand.xml",
+            root=robocasa.models.assets_root), idn=idn)
 
     def format_action(self, action):
-        # grasp = action[0]
-        # action = [0] * 7
-        # if grasp > 0:
-        #     # note that the sign of the action is opposite of the right hand
-        #     action[1] = action[2] = grasp
-        #     action[3] = action[4] = action[5] = action[6] = -grasp
-
-        return action
+        # Internal actuator targets in radians; the WBC adapter supplies triggers.
+        value = np.asarray(action)
+        if value.shape != (6,) or not np.isfinite(value).all():
+            raise ValueError("Revo2 requires six finite internal motor targets")
+        return value
 
     @property
     def init_qpos(self):
-        return np.array([0.0] * 7)
-
-    @property
-    def grasp_qpos(self):
-        return {
-            -1: np.array([0.0] * 7),
-            1: np.array([0, 1, 1.25, -1.2, -1.2, -1.2, -1.2]),
-        }
-
-    @property
-    def speed(self):
-        return 0.15
+        return np.zeros(11)  # Six motors and five passive mimic joints.
 
     @property
     def dof(self):
-        return 7  # 12
+        return 6
 
     @property
     def _important_geoms(self):
-        return {
-            "left_finger": [
-                "left_hand_thumb_0_link_col",
-                "left_hand_thumb_1_link_col",
-                "left_hand_thumb_2_link_col",
-                "left_hand_middle_0_link_col",
-                "left_hand_middle_1_link_col",
-                "left_hand_index_0_link_col",
-                "left_hand_index_1_link_col",
-            ],
-            "right_finger": [
-                "left_hand_thumb_0_link_col",
-                "left_hand_thumb_1_link_col",
-                "left_hand_thumb_2_link_col",
-                "left_hand_middle_0_link_col",
-                "left_hand_middle_1_link_col",
-                "left_hand_index_0_link_col",
-                "left_hand_index_1_link_col",
-            ],
-            "left_fingerpad": [
-                "left_hand_thumb_2_link_col",
-                "left_hand_middle_1_link_col",
-                "left_hand_index_1_link_col",
-            ],
-            "right_fingerpad": [
-                "left_hand_thumb_2_link_col",
-                "left_hand_middle_1_link_col",
-                "left_hand_index_1_link_col",
-            ],
-        }
+        tips = [f"{self.side}_hand_{finger}_distal_link_col" for finger in
+                ("thumb", "index", "middle", "ring", "pinky")]
+        return {"left_finger": tips[:1], "left_fingerpad": tips[:1],
+                "right_finger": tips[1:], "right_fingerpad": tips[1:]}
 
 
 @register_gripper
-class G1ThreeFingerRightHand(GripperModel):
-    """
-    Dexterous right hand of G1 robot
-    Args:
-        idn (int or str): Number or some other unique identification string for this gripper instance
-    """
+class Revo2LeftHand(_Revo2Hand):
+    side = "left"
 
-    def __init__(self, idn=0):
-        super().__init__(
-            xml_path_completion(
-                "robots/unitree_g1/g1_threefinger_right_hand.xml",
-                root=robocasa.models.assets_root,
-            ),
-            idn=idn,
-        )
 
-    def format_action(self, action):
-        # grasp = action[0]
-        # action = [0] * 7
-        # if grasp > 0:
-        #     action[1] = action[2] = -grasp
-        #     action[3] = action[4] = action[5] = action[6] = grasp
-        return action
-
-    @property
-    def init_qpos(self):
-        return np.array([0.0] * 7)
-
-    @property
-    def grasp_qpos(self):
-        return {
-            -1: np.array([0.0] * 7),
-            1: np.array([0, -1, -1.25, 1.2, 1.2, 1.2, 1.2]),
-        }
-
-    @property
-    def speed(self):
-        return 0.15
-
-    @property
-    def dof(self):
-        return 7
-
-    @property
-    def _important_geoms(self):
-        return {
-            "left_finger": [
-                "right_hand_thumb_0_link_col",
-                "right_hand_thumb_1_link_col",
-                "right_hand_thumb_2_link_col",
-                "right_hand_middle_0_link_col",
-                "right_hand_middle_1_link_col",
-                "right_hand_index_0_link_col",
-                "right_hand_index_1_link_col",
-            ],
-            "right_finger": [
-                "right_hand_thumb_0_link_col",
-                "right_hand_thumb_1_link_col",
-                "right_hand_thumb_2_link_col",
-                "right_hand_middle_0_link_col",
-                "right_hand_middle_1_link_col",
-                "right_hand_index_0_link_col",
-                "right_hand_index_1_link_col",
-            ],
-            "left_fingerpad": [
-                "right_hand_thumb_2_link_col",
-                "right_hand_middle_1_link_col",
-                "right_hand_index_1_link_col",
-            ],
-            "right_fingerpad": [
-                "right_hand_thumb_2_link_col",
-                "right_hand_middle_1_link_col",
-                "right_hand_index_1_link_col",
-            ],
-        }
+@register_gripper
+class Revo2RightHand(_Revo2Hand):
+    side = "right"

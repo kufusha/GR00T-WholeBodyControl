@@ -62,8 +62,8 @@ struct CommandMessage {
  *   - height             : float – desired body height      (-1.0 = use default)
  *   - upper_body_position: float[17] – target upper-body joint positions  (radians)
  *   - upper_body_velocity: float[17] – target upper-body joint velocities (rad/s)
- *   - left_hand_joints   : float[7]  – Dex3 left-hand joint positions
- *   - right_hand_joints  : float[7]  – Dex3 right-hand joint positions
+ *   - left_hand_joints   : float[1]  – Revo2 left trigger [0, 1]
+ *   - right_hand_joints  : float[1]  – Revo2 right trigger [0, 1]
  *
  * The `timestamp` field is set locally on receipt and used for timeout
  * detection (planner messages older than ~1 s are considered stale).
@@ -89,11 +89,11 @@ struct PlannerMessage {
   /// Optional upper-body joint target velocities (17 DOF, rad/s).
   std::optional<std::array<double, 17>> upper_body_velocity;
 
-  /// Optional left-hand Dex3 joint positions (7 DOF).
-  std::optional<std::array<double, 7>> left_hand_joints;
+  /// Optional left-hand Revo2 trigger value [0, 1].
+  std::optional<std::array<double, 1>> left_hand_joints;
 
-  /// Optional right-hand Dex3 joint positions (7 DOF).
-  std::optional<std::array<double, 7>> right_hand_joints;
+  /// Optional right-hand Revo2 trigger value [0, 1].
+  std::optional<std::array<double, 1>> right_hand_joints;
 
   /// Desired locomotion speed.  -1.0 means "use the default for the current mode".
   double speed = -1.0;

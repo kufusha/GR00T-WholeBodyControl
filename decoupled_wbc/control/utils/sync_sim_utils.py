@@ -1,3 +1,4 @@
+from decoupled_wbc.data.utils import revo2_frame
 from datetime import datetime
 import pathlib
 import shutil
@@ -361,11 +362,11 @@ def get_features(
             },
             "observation.sim.left_fingers": {
                 "dtype": "float64",
-                "shape": (400,),
+                "shape": (1,),
             },
             "observation.sim.right_fingers": {
                 "dtype": "float64",
-                "shape": (400,),
+                "shape": (1,),
             },
             "observation.sim.target_upper_body_pose": {
                 "dtype": "float64",
@@ -404,10 +405,13 @@ def generate_frame(
     wbc_goal: Dict[str, Any],
     save_img_obs: bool = False,
 ):
+    try:
+        hand_frame = revo2_frame(obs, wbc_action)
+    except (KeyError, ValueError):
+        return None
     frame = {
-        "observation.state": np.array(obs["q"], dtype=np.float64),
+        **hand_frame,
         "observation.eef_state": np.array(obs["wrist_pose"], dtype=np.float64),
-        "action": np.array(wbc_action["q"], dtype=np.float64),
         "action.eef": np.array(wbc_goal["wrist_pose"], dtype=np.float64),
         "teleop.navigate_command": np.array(
             wbc_goal.get("navigate_cmd", DEFAULT_NAV_CMD), dtype=np.float64
@@ -423,10 +427,10 @@ def generate_frame(
         "observation.sim.mujoco_state": mujoco_state.astype(np.float64),
         "observation.sim.left_wrist": teleop_cmd["left_wrist"].flatten().astype(np.float64),
         "observation.sim.right_wrist": teleop_cmd["right_wrist"].flatten().astype(np.float64),
-        "observation.sim.left_fingers": teleop_cmd["left_fingers"]["position"]
+        "observation.sim.left_fingers": teleop_cmd["left_fingers"]["trigger"]
         .flatten()
         .astype(np.float64),
-        "observation.sim.right_fingers": teleop_cmd["right_fingers"]["position"]
+        "observation.sim.right_fingers": teleop_cmd["right_fingers"]["trigger"]
         .flatten()
         .astype(np.float64),
         "observation.sim.target_upper_body_pose": wbc_goal["target_upper_body_pose"].astype(

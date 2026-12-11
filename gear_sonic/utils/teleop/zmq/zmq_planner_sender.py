@@ -10,6 +10,7 @@ import struct
 from typing import Sequence
 
 import numpy as np
+from gear_sonic.utils.revo2 import trigger
 
 HEADER_SIZE = 1280
 
@@ -123,6 +124,7 @@ def build_planner_message(
             payload += struct.pack("<f", float(value))
 
     if left_hand_position is not None:
+        left_hand_position = trigger(left_hand_position)
         fields.append(
             {"name": "left_hand_joints", "dtype": "f32", "shape": [len(left_hand_position)]}
         )
@@ -130,6 +132,7 @@ def build_planner_message(
             payload += struct.pack("<f", float(value))
 
     if right_hand_position is not None:
+        right_hand_position = trigger(right_hand_position)
         fields.append(
             {"name": "right_hand_joints", "dtype": "f32", "shape": [len(right_hand_position)]}
         )
@@ -186,6 +189,9 @@ def pack_pose_message(pose_data: dict, topic: str = "pose", version: int = 3) ->
     binary_data = []
 
     for key, value in pose_data.items():
+        if key in ("left_hand_joints", "right_hand_joints"):
+            shape = np.asarray(value).shape
+            value = trigger(value).astype(np.float32).reshape(shape)
         if isinstance(value, np.ndarray):
             # Determine dtype string
             if value.dtype == np.float32:

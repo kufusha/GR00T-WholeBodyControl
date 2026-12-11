@@ -44,6 +44,7 @@ import tyro
 
 from decoupled_wbc.control.main.teleop.configs.configs import SyncSimPlaybackConfig
 from decoupled_wbc.control.robot_model.instantiation import get_robot_type_and_model
+from decoupled_wbc.control.utils.revo2 import trigger, vector
 from decoupled_wbc.control.utils.sync_sim_utils import (
     generate_frame,
     get_data_exporter,
@@ -114,17 +115,18 @@ def load_lerobot_dataset(root_path, max_episodes=None):
             f[f"data/demo_{ep + 1}/states"].append(np.array(mujoco_state[:mujoco_state_len]))
             # load the action
             action = frame["action"]
-            f[f"data/demo_{ep + 1}/actions"].append(np.array(action))
+            action = vector(np.array(action), 31, "Revo2 playback action")
+            f[f"data/demo_{ep + 1}/actions"].append(action)
 
             # load the teleop command
             teleop_cmd = {
                 "left_wrist": np.array(frame["observation.sim.left_wrist"].reshape(4, 4)),
                 "right_wrist": np.array(frame["observation.sim.right_wrist"].reshape(4, 4)),
                 "left_fingers": {
-                    "position": np.array(frame["observation.sim.left_fingers"].reshape(25, 4, 4)),
+                    "trigger": np.array(frame["observation.sim.left_fingers"].reshape(1)),
                 },
                 "right_fingers": {
-                    "position": np.array(frame["observation.sim.right_fingers"].reshape(25, 4, 4)),
+                    "trigger": np.array(frame["observation.sim.right_fingers"].reshape(1)),
                 },
                 "target_upper_body_pose": np.array(frame["observation.sim.target_upper_body_pose"]),
                 "base_height_command": np.array(frame["teleop.base_height_command"]),
@@ -133,6 +135,8 @@ def load_lerobot_dataset(root_path, max_episodes=None):
             f[f"data/demo_{ep + 1}/teleop_cmd"].append(teleop_cmd)
             # load the WBC goal
             wbc_goal = {
+                "left_hand_trigger": trigger(action[29:30]),
+                "right_hand_trigger": trigger(action[30:31]),
                 "wrist_pose": np.array(frame["action.eef"]),
                 "target_upper_body_pose": np.array(frame["observation.sim.target_upper_body_pose"]),
                 "navigate_cmd": np.array(frame["teleop.navigate_command"]),
@@ -171,7 +175,19 @@ def generate_and_save_frame(
             wbc_goal,
             config.save_img_obs,
         )
-        gr00t_exporter.add_frame(frame)
+        if frame is not None:
+            gr00t_exporter.add_frame(frame)
+
+
+def decode_action(robot_model, action):
+    """Expand a recorded body-29 + trigger-2 action into the FK configuration."""
+    action = vector(action, 31, "Revo2 playback action")
+    return {
+        "q": robot_model.get_configuration_from_actuated_joints(action[:29]),
+        "body_q": action[:29],
+        "left_hand_trigger": trigger(action[29:30]),
+        "right_hand_trigger": trigger(action[30:31]),
+    }
 
 
 def playback_wbc_goals(
@@ -314,14 +330,14 @@ def playback_actions(
     num_actions = len(actions) if end_steps == -1 else min(end_steps, len(actions))
 
     for j in range(num_actions):
-        sync_env.queue_action({"q": actions[j]})
+        obs = sync_env.observe() if config.save_lerobot else None
+        wbc_action = decode_action(sync_env.robot_model, actions[j])
+        sync_env.queue_action(wbc_action)
 
         # Save frame if needed
         if config.save_lerobot:
-            obs = sync_env.observe()
             teleop_cmd = teleop_cmds[j]
             wbc_goal = wbc_goals[j]
-            wbc_action = {"q": actions[j]}
             generate_and_save_frame(
                 config, sync_env, obs, wbc_action, seed, teleop_cmd, wbc_goal, gr00t_exporter
             )
@@ -370,7 +386,7 @@ def playback_states(
             obs = sync_env.observe()
             teleop_cmd = teleop_cmds[i]
             wbc_goal = wbc_goals[i]
-            wbc_action = {"q": actions[i]}
+            wbc_action = decode_action(sync_env.robot_model, actions[i])
             generate_and_save_frame(
                 config, sync_env, obs, wbc_action, seed, teleop_cmd, wbc_goal, gr00t_exporter
             )

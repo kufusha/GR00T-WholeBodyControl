@@ -3,11 +3,12 @@ from typing import Dict
 
 import gymnasium as gym
 import numpy as np
+from decoupled_wbc.control.utils.revo2 import JOINT_MAX
 from scipy.spatial.transform import Rotation as R
 
 from decoupled_wbc.control.base.humanoid_env import Hands, HumanoidEnv
 from decoupled_wbc.control.envs.g1.g1_body import G1Body
-from decoupled_wbc.control.envs.g1.g1_hand import G1ThreeFingerHand
+from decoupled_wbc.control.envs.g1.g1_hand import Revo2Hand
 from decoupled_wbc.control.envs.g1.sim.simulator_factory import SimulatorFactory, init_channel
 from decoupled_wbc.control.envs.g1.utils.joint_safety import JointSafetyMonitor
 from decoupled_wbc.control.robot_model.instantiation.g1 import instantiate_g1_robot_model
@@ -52,8 +53,8 @@ class G1Env(HumanoidEnv):
             )
         if self.with_hands:
             self._hands = Hands()
-            self._hands.left = G1ThreeFingerHand(is_left=True)
-            self._hands.right = G1ThreeFingerHand(is_left=False)
+            self._hands.left = Revo2Hand(is_left=True)
+            self._hands.right = Revo2Hand(is_left=False)
 
         # Initialize simulator if in simulation mode
         self.use_sim = self.config.get("ENV_TYPE") == "sim"
@@ -121,14 +122,14 @@ class G1Env(HumanoidEnv):
         if self.with_hands:
             left_hand_obs = self.hands().left.observe()
             right_hand_obs = self.hands().right.observe()
-            left_hand_q = left_hand_obs["hand_q"]
-            right_hand_q = right_hand_obs["hand_q"]
-            left_hand_dq = left_hand_obs["hand_dq"]
-            right_hand_dq = right_hand_obs["hand_dq"]
-            left_hand_ddq = left_hand_obs["hand_ddq"]
-            right_hand_ddq = right_hand_obs["hand_ddq"]
-            left_hand_tau_est = left_hand_obs["hand_tau_est"]
-            right_hand_tau_est = right_hand_obs["hand_tau_est"]
+            left_hand_q = left_hand_obs["hand_q"] * JOINT_MAX
+            right_hand_q = right_hand_obs["hand_q"] * JOINT_MAX
+            left_hand_dq = np.zeros(6)
+            right_hand_dq = np.zeros(6)
+            left_hand_ddq = np.zeros(6)
+            right_hand_ddq = np.zeros(6)
+            left_hand_tau_est = np.zeros(6)
+            right_hand_tau_est = np.zeros(6)
 
             # Body and hand joint measurements come in actuator order, so we need to convert them to joint order
             whole_q = self.robot_model.get_configuration_from_actuated_joints(
@@ -181,6 +182,11 @@ class G1Env(HumanoidEnv):
             "torso_ang_vel": body_obs["torso_ang_vel"],
         }
 
+        if self.with_hands:
+            obs["body_q"] = body_obs["body_q"]
+            for side, hand in (("left", left_hand_obs), ("right", right_hand_obs)):
+                obs.update({f"{side}_{key}": value for key, value in hand.items()})
+
         if self.use_sim and self.sim:
             obs.update(self.sim.get_privileged_obs())
 
@@ -231,14 +237,8 @@ class G1Env(HumanoidEnv):
         )
 
         if self.with_hands:
-            left_hand_actuator_q = self.robot_model.get_hand_actuated_joints(
-                action["q"], side="left"
-            )
-            right_hand_actuator_q = self.robot_model.get_hand_actuated_joints(
-                action["q"], side="right"
-            )
-            self.hands().left.queue_action({"hand_q": left_hand_actuator_q})
-            self.hands().right.queue_action({"hand_q": right_hand_actuator_q})
+            for side in ("left", "right"):
+                getattr(self.hands(), side).queue_action({"trigger": action.get(f"{side}_hand_trigger")})
 
     def action_space(self) -> gym.Space:
         return gym.spaces.Box(low=-np.inf, high=np.inf, shape=(self.robot_model.num_dofs,))

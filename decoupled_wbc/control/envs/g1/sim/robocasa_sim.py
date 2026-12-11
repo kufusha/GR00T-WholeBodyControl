@@ -1,4 +1,6 @@
 from typing import Any, Dict, Tuple
+import numpy as np
+from decoupled_wbc.control.utils.revo2 import JOINT_MAX
 
 from unitree_sdk2py.core.channel import ChannelFactoryInitialize
 
@@ -51,7 +53,10 @@ class RoboCasaG1EnvServer(RoboCasaEnvServer):
 
     def publish_obs(self):
         # with self.cache_lock:
-        obs = self.caches["obs"]
+        obs = self.caches["obs"].copy()
+        for side in ("left", "right"):
+            obs[f"{side}_hand_q"] = np.clip(obs[f"{side}_hand_q"] / JOINT_MAX, 0., 1.)
+            obs[f"{side}_hand_dq"] = obs[f"{side}_hand_dq"] / JOINT_MAX
         self.channel_bridge.PublishLowState(obs)
 
     def get_action(self) -> Tuple[Dict[str, Any], bool, bool]:

@@ -78,14 +78,6 @@ except ImportError:
     xrt = None
 
 try:
-    from gear_sonic.utils.teleop.solver.hand.g1_gripper_ik_solver import (
-        G1GripperInverseKinematicsSolver,
-    )
-except ImportError:
-    print("Warning: G1GripperInverseKinematicsSolver not available.")
-    G1GripperInverseKinematicsSolver = None
-
-try:
     from gear_sonic.utils.teleop.vis.vr3pt_pose_visualizer import VR3PtPoseVisualizer
 except ImportError:
     print("Warning: VR3PtPoseVisualizer not available (pyvista may not be installed).")
@@ -489,30 +481,6 @@ def process_smpl_joints(body_pose, global_orient, transl):
     }
 
 
-def generate_finger_data(hand: str, trigger: float, grip: float) -> np.ndarray:
-    """
-    Generate finger position data from Pico controller button states.
-
-    Args:
-        hand: "left" or "right"
-        trigger: Trigger button value (0-1)
-        grip: Grip button value (0-1)
-
-    Returns:
-        Array of shape [25, 4, 4] representing fingertip positions
-    """
-    fingertips = np.zeros([25, 4, 4])
-
-    thumb = 0
-    middle = 10
-    # Control thumb based on shoulder button state (index 4 is thumb tip)
-    fingertips[4 + thumb, 0, 3] = 1.0  # open thumb
-    if trigger > 0.5:
-        fingertips[4 + middle, 0, 3] = 1.0  # close middle
-
-    return fingertips
-
-
 # Joystick deadzone threshold
 JOYSTICK_DEADZONE = 0.15
 
@@ -594,17 +562,6 @@ def compute_from_body_poses(parent_indices: list, device, body_poses_np: np.ndar
 #     body_poses = xrt.get_body_joints_pose()
 #     body_poses_np = np.array(body_poses)
 #     return compute_from_body_poses(parent_indices, device, body_poses_np)
-
-
-def init_hand_ik_solvers():
-    """Initialize hand IK solvers if available."""
-    if G1GripperInverseKinematicsSolver is not None:
-        left_solver = G1GripperInverseKinematicsSolver(side="left")
-        right_solver = G1GripperInverseKinematicsSolver(side="right")
-        print("Hand IK solvers initialized")
-        return left_solver, right_solver
-    print("Warning: Hand IK solvers not available")
-    return None, None
 
 
 # Readers that expose `get_controller_data()` returning the IsaacCapture
@@ -752,18 +709,13 @@ def get_abxy_buttons(reader=None):
 
 
 def compute_hand_joints_from_inputs(
-    left_solver, right_solver, left_trigger, left_grip, right_trigger, right_grip
+    left_trigger: float, right_trigger: float
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Compute left/right hand joints using IK solvers, or zeros if unavailable."""
-    if left_solver is not None and right_solver is not None:
-        left_finger_data = generate_finger_data("left", left_trigger, left_grip)
-        right_finger_data = generate_finger_data("right", right_trigger, right_grip)
-        left_hand_joints = left_solver({"position": left_finger_data})
-        right_hand_joints = right_solver({"position": right_finger_data})
-    else:
-        left_hand_joints = np.zeros((1, 7), dtype=np.float32)
-        right_hand_joints = np.zeros((1, 7), dtype=np.float32)
-    return left_hand_joints, right_hand_joints
+    """Send one PICO trigger value per Revo2 hand; sequencing runs on the robot."""
+    return (
+        np.array([left_trigger], dtype=np.float32),
+        np.array([right_trigger], dtype=np.float32),
+    )
 
 
 def _quat_lerp_normalized(q0: np.ndarray, q1: np.ndarray, alpha: float) -> np.ndarray:
@@ -1269,7 +1221,6 @@ class PoseStreamer:
             os.makedirs(record_dir, exist_ok=True)
         self.record_idx = 0
 
-        self.left_hand_ik_solver, self.right_hand_ik_solver = init_hand_ik_solvers()
         self.parent_indices = [
             -1,
             0,
@@ -1366,14 +1317,7 @@ class PoseStreamer:
         self.toggle_data_collection_last = toggle_data_collection_tmp
         self.toggle_data_abort_last = toggle_data_abort_tmp
 
-        left_hand_joints, right_hand_joints = compute_hand_joints_from_inputs(
-            self.left_hand_ik_solver,
-            self.right_hand_ik_solver,
-            left_trigger,
-            left_grip,
-            right_trigger,
-            right_grip,
-        )
+        left_hand_joints, right_hand_joints = compute_hand_joints_from_inputs(left_trigger, right_trigger)
         smpl_pose_np = (
             latest_data["smpl_pose"].detach().cpu().numpy()[:, :63].reshape(-1, 21, 3)[0]
         ).astype(np.float32)
@@ -1696,16 +1640,16 @@ class FeedbackReader:
             print("[PlannerLoop] body_q_measured not in feedback data")
             body_q = None
 
-        if "left_hand_q_measured" in unpacked:
-            left_hand_q = unpacked["left_hand_q_measured"]
+        if "left_hand_trigger" in unpacked:
+            left_hand_q = unpacked["left_hand_trigger"]
         else:
-            print("[PlannerLoop] left_hand_q_measured not in feedback data")
+            print("[PlannerLoop] left_hand_trigger not in feedback data")
             left_hand_q = None
 
-        if "right_hand_q_measured" in unpacked:
-            right_hand_q = unpacked["right_hand_q_measured"]
+        if "right_hand_trigger" in unpacked:
+            right_hand_q = unpacked["right_hand_trigger"]
         else:
-            print("[PlannerLoop] right_hand_q_measured not in feedback data")
+            print("[PlannerLoop] right_hand_trigger not in feedback data")
             right_hand_q = None
 
         return body_q, left_hand_q, right_hand_q, full_body_q
@@ -1739,9 +1683,6 @@ class PlannerStreamer:
         self.yaw_accumulator = YawAccumulator()
         self.last_send = time.time()
         self.last_xrt_timestamp = None
-
-        # Hand IK solvers for trigger-controlled hand open/close in VR 3PT mode
-        self.left_hand_ik_solver, self.right_hand_ik_solver = init_hand_ik_solvers()
 
     def reset_yaw(self):
         """Called when entering planner mode. Resets state for fresh start."""
@@ -1830,12 +1771,8 @@ class PlannerStreamer:
             movement = [movement_global[0], movement_global[1], 0.0]
 
             upper_body_position = None
-            left_hand_position = None
-            right_hand_position = None
             if stream_mode == StreamMode.PLANNER_FROZEN_UPPER_BODY:
                 upper_body_position = self.feedback_reader.upper_body_position_target
-                left_hand_position = self.feedback_reader.left_hand_position_target
-                right_hand_position = self.feedback_reader.right_hand_position_target
 
             vr_3pt_position = None
             vr_3pt_orientation = None
@@ -1848,25 +1785,11 @@ class PlannerStreamer:
                     vr_3pt_position = (vr_3pt_pose[:, :3].flatten()).tolist()
                     vr_3pt_orientation = vr_3pt_pose[:, 3:].flatten().tolist()
 
-                # Compute hand joints from trigger/grip inputs so operator can
-                # control hand open/close while in VR 3PT mode
-                (
-                    left_menu_button,
-                    left_trigger,
-                    right_trigger,
-                    left_grip,
-                    right_grip,
-                ) = get_controller_inputs(self.reader)
-                lh_joints, rh_joints = compute_hand_joints_from_inputs(
-                    self.left_hand_ik_solver,
-                    self.right_hand_ik_solver,
-                    left_trigger,
-                    left_grip,
-                    right_trigger,
-                    right_grip,
-                )
-                left_hand_position = lh_joints.reshape(-1).astype(np.float32).tolist()
-                right_hand_position = rh_joints.reshape(-1).astype(np.float32).tolist()
+            # Revo2 follows the PICO triggers in every planner mode.
+            _, left_trigger, right_trigger, _, _ = get_controller_inputs(self.reader)
+            lh_joints, rh_joints = compute_hand_joints_from_inputs(left_trigger, right_trigger)
+            left_hand_position = lh_joints.tolist()
+            right_hand_position = rh_joints.tolist()
 
             msg = build_planner_message(
                 mode_to_send.value,

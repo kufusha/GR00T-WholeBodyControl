@@ -106,8 +106,8 @@ class ZMQPublisher:
         height: float (-1 for default)
         upper_body_position: optional [17] upper body joint positions (f32)
         upper_body_velocity: optional [17] upper body joint velocities (f32)
-        left_hand_joints: optional [7] left hand joint positions (f32)
-        right_hand_joints: optional [7] right hand joint positions (f32)
+        left_hand_joints: optional [1] left Revo2 trigger (f32)
+        right_hand_joints: optional [1] right Revo2 trigger (f32)
         """
         topic = b"planner"
         
@@ -130,14 +130,14 @@ class ZMQPublisher:
                 {"name": "upper_body_velocity", "dtype": "f32", "shape": [17]}
             )
         
-        # Optional hand joint fields (7-DOF, f32)
+        # Optional Revo2 trigger fields (one per hand, f32)
         if left_hand_joints is not None:
             fields.append(
-                {"name": "left_hand_joints", "dtype": "f32", "shape": [7]}
+                {"name": "left_hand_joints", "dtype": "f32", "shape": [1]}
             )
         if right_hand_joints is not None:
             fields.append(
-                {"name": "right_hand_joints", "dtype": "f32", "shape": [7]}
+                {"name": "right_hand_joints", "dtype": "f32", "shape": [1]}
             )
 
         header = {
@@ -165,10 +165,10 @@ class ZMQPublisher:
             ub_vel = np.asarray(upper_body_velocity, dtype=np.float32).reshape(17)
             data += ub_vel.tobytes()
         if left_hand_joints is not None:
-            lh_joints = np.asarray(left_hand_joints, dtype=np.float32).reshape(7)
+            lh_joints = np.asarray(left_hand_joints, dtype=np.float32).reshape(1)
             data += lh_joints.tobytes()
         if right_hand_joints is not None:
-            rh_joints = np.asarray(right_hand_joints, dtype=np.float32).reshape(7)
+            rh_joints = np.asarray(right_hand_joints, dtype=np.float32).reshape(1)
             data += rh_joints.tobytes()
         
         # Send packed message
@@ -597,10 +597,8 @@ def _run_planner_and_streamed_steps(publisher):
 
         time_seconds = i * 0.1
         hand_open_factor = 1.0 if (time_seconds % 2.0) >= 1.0 else 0.0
-        left_hand_base = [0.0, 0.0, 1.75, -1.57, -1.75, -1.57, -1.75]
-        left_hand_position = [b * (1.0 - hand_open_factor) for b in left_hand_base]
-        right_hand_base = [0.0, 0.0, -1.75, 1.57, 1.75, 1.57, 1.75]
-        right_hand_position = [b * (1.0 - hand_open_factor) for b in right_hand_base]
+        left_hand_position = [1.0 - hand_open_factor]
+        right_hand_position = [1.0 - hand_open_factor]
 
         publisher.send_planner(
             mode=2, movement=[-1.0, 0.0, 0.0], facing=[-1.0, 0.0, 0.0],

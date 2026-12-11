@@ -1,6 +1,8 @@
 import time
 
 import pandas as pd
+import numpy as np
+from decoupled_wbc.control.utils.revo2 import vector, STATE_SLICES
 
 from decoupled_wbc.control.base.policy import Policy
 from decoupled_wbc.control.main.constants import (
@@ -48,7 +50,8 @@ class LerobotReplayPolicy(Policy):
 
     def get_action(self) -> dict[str, any]:
         # get the action from the dataframe
-        action = self.df.iloc[self._ctr]["action"]
+        action = vector(self.df.iloc[self._ctr]["action"], 31, "Revo2 replay action")
+        q = self.robot_model.get_configuration_from_actuated_joints(action[:29])
         wrist_pose = self.df.iloc[self._ctr]["action.eef"]
         navigate_cmd = self.df.iloc[self._ctr].get("teleop.navigate_command", DEFAULT_NAV_CMD)
         base_height_cmd = self.df.iloc[self._ctr].get(
@@ -62,22 +65,22 @@ class LerobotReplayPolicy(Policy):
         if self.use_viz:
             self.viz.plot_tensors(
                 {
-                    "left_arm_qpos": action[self.robot_model.get_joint_group_indices("left_arm")]
+                    "left_arm_qpos": action[slice(*STATE_SLICES["left_arm"])]
                     + 15,
-                    "left_hand_qpos": action[self.robot_model.get_joint_group_indices("left_hand")]
+                    "left_hand_qpos": action[29:30]
                     + 15,
-                    "right_arm_qpos": action[self.robot_model.get_joint_group_indices("right_arm")]
+                    "right_arm_qpos": action[slice(*STATE_SLICES["right_arm"])]
                     + 15,
-                    "right_hand_qpos": action[
-                        self.robot_model.get_joint_group_indices("right_hand")
-                    ]
+                    "right_hand_qpos": action[30:31]
                     + 15,
                 },
                 time.monotonic(),
             )
 
         return {
-            "target_upper_body_pose": action[self.upper_body_joint_indices],
+            "target_upper_body_pose": q[self.upper_body_joint_indices],
+            "left_hand_trigger": action[29:30],
+            "right_hand_trigger": action[30:31],
             "wrist_pose": wrist_pose,
             "navigate_cmd": navigate_cmd,
             "base_height_cmd": base_height_cmd,
